@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **Read first, in this order, before changing anything:**
 1. `HANDOFF.md`: what the app is, the data model, the screens and migrations 01-30.
-2. `HANDOFF_SINCE_7NOV.md`: everything after that (migrations 31-41, checklists, stock by dimension, shift-sheet sizes, tool life, error messages) and what is still open.
+2. `HANDOFF_SINCE_7NOV.md`: everything after that (migrations 31-45, checklists, stock by dimension, shift-sheet sizes, tool life, error messages) and what is still open.
 
 The code is the source of truth. If a handoff file and the code disagree, trust the code and tell the owner.
 
@@ -30,7 +30,7 @@ npm run build
 - `types/database.ts` is hand-written.
 
 ## Database changes
-- SQL is pasted by the owner into the Supabase SQL Editor (not `supabase db push`). Give it as a new numbered file in `supabase/migrations/` (next is 42; check the folder first). Keep ALL migration files. Read the header comment of related files for prerequisites.
+- SQL is pasted by the owner into the Supabase SQL Editor (not `supabase db push`). Give it as a new numbered file in `supabase/migrations/` (next is 46; check the folder first). Keep ALL migration files. Read the header comment of related files for prerequisites.
 - Follow the existing pattern: `security definer set search_path = public`, role checks via `my_role()` / `can_see()` / `can_write()`, `revoke ... from public, anon` + `grant ... to authenticated`.
 - Say clearly when SQL is untested and give a check query. There is no staging database: call out anything that changes behaviour for live users.
 - Never leave new function versions beside old ones with different argument lists: `drop function if exists` the old signature first.

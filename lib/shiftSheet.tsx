@@ -1,5 +1,5 @@
 'use client';
-import { TOOL_LIFE, TRACKED, OUTCOME_LABEL, startRows, rowsFromUse, addRow, removeRow, outcomes, assigned, problem, toolPayload, kgOf, type Outcome, type TRow, type OnTool, type UseRow } from '@/lib/toolLife';
+import { TOOL_LIFE, TRACKED, OUTCOME_LABEL, rowsFromUse, problem, toolPayload, blankPlan, planFromRows, planRows, planProblem, segments, type Plan, type Change, type Off, type Outcome, type TRow, type OnTool, type UseRow } from '@/lib/toolLife';
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { rollerLabel, sizeParty, mname } from '@/lib/factories';
@@ -38,7 +38,7 @@ const fmt = (ms: number | string) => new Date(ms).toLocaleString('en-IN', { time
 // A line can hold several rows for one tool (one per size): add them up for the count box, and keep the sizes as choices
 const sumTools = (rows: ShiftTool[] = []) => { const o: Record<string, number> = {}; rows.forEach(x => { o[x.tool_type] = (o[x.tool_type] ?? 0) + x.qty; }); return Object.fromEntries(Object.entries(o).map(([k, n]) => [k, String(n)])); };
 const picksOf = (rows: ShiftTool[] = []) => { const o: Record<string, Record<string, string>> = {}; rows.forEach(x => { (o[x.tool_type] ??= {})[x.dim_key] = String(x.qty); }); return o; };
-type Init = { id?: string; picks?: Record<string, Record<string, string>>; toolRows?: Record<string, TRow[]>; roller?: string; operator?: string; tools?: Record<string, string>; note?: string; weight?: string; batch?: string; heat?: string; rate?: string };
+type Init = { id?: string; picks?: Record<string, Record<string, string>>; toolRows?: Record<string, TRow[]>; roller?: string; operator?: string; tools?: Record<string, string>; note?: string; weight?: string; batch?: string; heat?: string; rate?: string; wire?: string };
 
 // A numbered step of the entry form
 function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
@@ -46,19 +46,80 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
     <h5 className="flex items-center gap-2 text-lg font-bold"><span className="w-8 h-8 shrink-0 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center font-extrabold">{n}</span>{title}</h5>
     {children}</section>);
 }
-// Rows the simple tool view can show: one tool for the whole line, or an old tool taken off with 0 kg and one new tool
-const simpleShape = (rs: TRow[]) => rs.length === 1 || (rs.length === 2 && !!rs[0].tool_id && kgOf(rs[0]) === 0 && rs[0].outcome !== 'ON' && !rs[1].tool_id);
-const SIMPLE_OUT: [Outcome, string][] = [['ON', 'Still on'], ['WORN_OUT', 'Worn out'], ['REMOVED', 'Taken off (still usable)']];
+// Tool cards: big tap-to-choose buttons (the chosen one is ticked; a worn-out choice shows red)
+const OFF_OPTS: [string, string][] = [['WORN_OUT', 'Worn out'], ['REMOVED', 'Taken off, still usable']];
+const END_OPTS: [string, string][] = [['ON', 'Still running'], ['WORN_OUT', 'Worn out'], ['REMOVED', 'Taken off, still usable']];
+const Choice = ({ opts, val, set, warn }: { opts: [string, string][]; val: string; set: (v: string) => void; warn?: string }) => (
+  <div className="flex gap-2 flex-wrap">{opts.map(([o, l]) => <button key={o} aria-pressed={val === o} onClick={() => set(o)}
+    className={`min-h-12 px-5 rounded-xl border-2 text-lg font-bold ${val === o ? (o === warn ? 'border-red-500 bg-red-600/20' : 'border-amber-400 bg-amber-400/20') : 'border-slate-700 bg-slate-900'}`}>{val === o ? '✓ ' : ''}{l}</button>)}</div>);
+const n2 = (v: number) => Math.round(v * 100) / 100;
+const dayBefore = (d: string) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
+const dShort = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+
+// In-app guide for whoever fills the sheet: how Die Top and Bottom changes are entered and why
+function ToolGuide() {
+  const [open, setOpen] = useState(false);
+  const h = 'text-lg font-bold text-amber-300 mt-4';
+  const td = 'px-2 py-1.5 border-t border-slate-700 align-top';
+  return (<div className="rounded-xl border-2 border-sky-700 bg-slate-900">
+    <button onClick={() => setOpen(!open)} aria-expanded={open} className="w-full min-h-12 px-4 py-2 flex items-center gap-2 text-left text-lg font-bold text-sky-400">
+      ❓ How to fill Die Top and Bottom <span className="ml-auto text-slate-400">{open ? 'Hide ▲' : 'Show ▼'}</span></button>
+    {open && <div className="px-4 pb-4 space-y-2 text-slate-300">
+      <p>The sheet records how many kg each Die Top and Bottom forged, so we know how long each tool really lasts. Nobody weighs a tool: ask the operator at what <b>container weight</b> he changed it, and the app does the maths.</p>
+      <div className={h}>The idea</div>
+      <p>The container starts at <b>0 kg</b> at the start of every shift, and again at 0 kg when the header starts a new roller size. A guess from experience is fine.</p>
+      <p>Example: 600 kg forged, Die Top changed at 250 kg and at 450 kg. You type only 250 and 450.</p>
+      <div className="overflow-x-auto"><table className="text-left min-w-[420px]"><thead className="text-sm text-slate-400"><tr><th className="px-2 py-1">Die Top</th><th className="px-2 py-1">From</th><th className="px-2 py-1">To</th><th className="px-2 py-1">kg forged with it</th></tr></thead>
+        <tbody><tr><td className={td}>Die 1</td><td className={td}>0 kg (start)</td><td className={td}>250 kg</td><td className={td}><b>250 kg</b></td></tr>
+          <tr><td className={td}>Die 2</td><td className={td}>250 kg</td><td className={td}>450 kg</td><td className={td}><b>200 kg</b></td></tr>
+          <tr><td className={td}>Die 3</td><td className={td}>450 kg</td><td className={td}>600 kg (end)</td><td className={td}><b>150 kg</b></td></tr></tbody></table></div>
+      <div className={h}>Three questions for each card</div>
+      <ol className="list-decimal pl-6 space-y-1">
+        <li><b>Start of the shift.</b> The card shows the tool left running on this header. <b>Kept using it</b>, or <b>Changed it before forging</b> (then say if the old one was worn out or still usable; it gets 0 kg). If nothing was running, a new one is put on at the start.</li>
+        <li><b>Changed during the shift?</b> Tap <b>＋ changed during the shift</b> for each change, type the container weight at that time, and say what happened to the one taken off.</li>
+        <li><b>End of the shift.</b> The tool on the header now is <b>Still running</b>, <b>Worn out</b> or <b>Taken off</b>. Still running carries it into the next shift.</li></ol>
+      <p>Before saving, read <b>What will be recorded</b> on the card. If it does not match what the operator said, fix the weights.</p>
+      <div className={h}>Common situations (600 kg shift)</div>
+      <ul className="list-disc pl-6 space-y-1">
+        <li>Same die all shift: Kept using it · no change · Still running. The die gets 600 kg.</li>
+        <li>“Changed at 250”: one change at 250. Old die 250 kg, new die 350 kg.</li>
+        <li>“Last shift’s die was bad, I changed it before starting”: Changed it before forging. Old die 0 kg, new die 600 kg.</li>
+        <li>“There was no die on when I came”: Changed it before forging, old one taken off.</li>
+        <li>“Put a new one on at the very end”: one change at 600. The new die goes into the next shift with 0 kg.</li>
+        <li>A die put back on later counts as a new die. Its earlier kg is not added.</li>
+        <li>Header did not run: mark it <b>Not running</b>. The die stays on for the next shift.</li></ul>
+      <div className={h}>Roller size changed during the shift</div>
+      <p>Enter <b>two lines</b>, one for each size. The second size starts again from 0 kg. The die left on from the first size is taken off with 0 kg when you save the second line.</p>
+      <p>The app also saves the <b>Off machine</b> record for the first size by itself: header, date, its wire size and the last batta running. Nobody has to fill the Off machine form for it.</p>
+      <div className={h}>Wire size</div>
+      <p>Each line has a <b>Wire size</b> box next to Batch no. and Heat no. It is filled in from the last line of the same size on the same header. Change it only when a new size starts or the wire changes. It goes into the Off machine record when the size comes off the header.</p>
+      <div className={h}>Rules and mistakes to avoid</div>
+      <ul className="list-disc pl-6 space-y-1">
+        <li><b>Enter shifts in order.</b> The app learns which tool was left running from the shift before. If that shift is missing, you get a warning: enter it first.</li>
+        <li>Change weights go up in order, and none can be more than the weight forged in the line.</li>
+        <li>Only the latest line of a header can be edited. Check the weights with the operator before saving.</li></ul>
+    </div>}
+  </div>);
+}
 const rLabel = (r: RollerMaster) => sizeParty(r);
 const lower = (v: string) => v.trim().toLowerCase();
 
 // ---- One line: a header running one roller size ----
-function EntryForm({ factory, date, shift, machine, rolls, ops, init, onSaved, onCancel, setMsg, reloadOps, reloadRolls }: {
+function EntryForm({ factory, date, shift, machine, rolls, ops, init, onSaved, onCancel, setMsg, reloadOps, reloadRolls, goShift }: {
   factory: string; date: string; shift: Shift; machine: HeaderMachine; rolls: RollerMaster[]; ops: HeaderOperator[]; init: Init;
-  onSaved: () => void; onCancel: () => void; setMsg: (m: string) => void; reloadOps: () => void; reloadRolls: () => void }) {
+  onSaved: () => void; onCancel: () => void; setMsg: (m: string) => void; reloadOps: () => void; reloadRolls: () => void; goShift?: (d: string, s: Shift) => void }) {
+  // New line, first of this header in this shift: warn when the shift before has nothing for this header (the tool left running would be wrong)
+  const [prevGap, setPrevGap] = useState<{ date: string; shift: Shift; label: string } | null>(null);
+  useEffect(() => { if (!TOOL_LIFE || init.id) return;
+    const pd = shift === 'DAY' ? dayBefore(date) : date; const ps: Shift = shift === 'DAY' ? 'NIGHT' : 'DAY';
+    const q = () => supabase.from('shift_entries_live').select('id', { count: 'exact', head: true }).eq('factory_id', factory).eq('machine_id', machine.id);
+    Promise.all([q().eq('work_date', pd).eq('shift', ps), q().eq('work_date', date).eq('shift', shift), q().lte('work_date', pd)]).then(([prev, here, ever]) => {
+      setPrevGap(!prev.count && !here.count && ever.count ? { date: pd, shift: ps, label: `${ps === 'DAY' ? 'day' : 'night'} shift of ${dShort(pd)}` } : null); });
+  }, [factory, machine.id, date, shift, init.id]);
   const [rtext, setRtext] = useState(() => { const r = rolls.find(x => x.id === init.roller); return r ? rLabel(r) : ''; }); const [op, setOp] = useState(init.operator ?? '');
   const [t, setT] = useState<Record<string, string>>(init.tools ?? {}); const [note, setNote] = useState(init.note ?? ''); const [wt, setWt] = useState(init.weight ?? '');
-  const [batch, setBatch] = useState(init.batch ?? ''); const [heat, setHeat] = useState(init.heat ?? ''); const [rates, setRates] = useState<Record<string, number>>({});
+  const [batch, setBatch] = useState(init.batch ?? ''); const [heat, setHeat] = useState(init.heat ?? '');
+  const [wire, setWire] = useState(init.wire ?? ''); const [wireTyped, setWireTyped] = useState(!!init.id); const [rates, setRates] = useState<Record<string, number>>({});
   useEffect(() => { rpcData<{ roller_id: string; rollers_per_kg: number | null }[]>('roller_rates_list', { p_factory: factory }).then(({ data }) => { const m: Record<string, number> = {}; (data ?? []).forEach(x => { if (x.rollers_per_kg != null) m[x.roller_id] = Number(x.rollers_per_kg); }); setRates(m); }); }, [factory]);
   const [addingSize, setAddingSize] = useState(false); const [newSize, setNewSize] = useState(''); const [newParty, setNewParty] = useState('');
   const [adding, setAdding] = useState(false); const [newOp, setNewOp] = useState(''); const [busy, setBusy] = useState(false);
@@ -68,6 +129,12 @@ function EntryForm({ factory, date, shift, machine, rolls, ops, init, onSaved, o
   const matches = lower(rtext) ? sorted.filter(r => lower(rLabel(r)).includes(lower(rtext))) : [];
   const chosen = exact?.id ?? (matches.length === 1 ? matches[0].id : '');
   const chosenRoll = rolls.find(r => r.id === chosen);
+  useEffect(() => {   // wire size: filled in from the last line of the same size on this header, until someone types it
+    if (wireTyped || !chosen) return;
+    supabase.from('shift_entries_live').select('wire_size').eq('factory_id', factory).eq('machine_id', machine.id).eq('roller_id', chosen).eq('status', 'RAN').not('wire_size', 'is', null)
+      .order('work_date', { ascending: false }).order('created_at', { ascending: false }).limit(1)
+      .then(({ data }) => setWire(((data ?? []) as unknown as { wire_size: string }[])[0]?.wire_size ?? ''));
+  }, [factory, machine.id, chosen, wireTyped]);
     const rate = chosen && init.rate && chosen === init.roller ? Number(init.rate) : chosen ? rates[chosen] : undefined;   // an edited line keeps the rate it was entered with
   const kg = parseFloat(wt.replace(/,/g, '')); const calc = rate && kg > 0 ? Math.round(kg * rate) : null;
     const [stock, setStock] = useState<InventoryStock[]>([]); const [pk, setPk] = useState<Record<string, Record<string, string>>>(init.picks ?? {});
@@ -84,40 +151,21 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
   
     // Tool life: the tools already on this machine, and the rows of this line (an edited line starts from what was saved)
   const [onTools, setOnTools] = useState<Record<string, OnTool>>({}); const [loadedOn, setLoadedOn] = useState(false);
-  const [trows, setTrows] = useState<Record<string, TRow[]>>(init.toolRows ?? {});
-  // Simple view (default): one tool takes the whole line weight; only its outcome (and size, if new) is chosen. 'detail' = the full editor.
-  const [mode, setMode] = useState<Record<string, 'simple' | 'detail'>>(() => Object.fromEntries(TRACKED.map(tt => { const rs = init.toolRows?.[tt]; return [tt, !rs || simpleShape(rs) ? 'simple' : 'detail']; })));
-  const [simp, setSimp] = useState<Record<string, { outcome: Outcome; dim: string | null }>>(() => Object.fromEntries(TRACKED.map(tt => { const rs = init.toolRows?.[tt]; const last = rs?.[rs.length - 1];
-    return [tt, { outcome: last?.outcome ?? 'ON', dim: last && !last.tool_id ? last.dim_key : null }]; })));
+  // One plan per tracked tool type: the tool at the start, the changes by container weight, and the tool at the end
+  const [plans, setPlans] = useState<Record<string, Plan>>(() => Object.fromEntries(Object.entries(init.toolRows ?? {}).map(([tt, rs]) => [tt, planFromRows(rs)])));
   useEffect(() => { if (!TOOL_LIFE) return; setLoadedOn(false);
     supabase.from('tool_life').select('*').eq('factory_id', factory).eq('machine_id', machine.id).eq('status', 'ON').then(({ data }) => {
       const o: Record<string, OnTool> = {};
       ((data ?? []) as unknown as ToolLife[]).forEach(x => { o[x.tool_type] = { id: x.id, roller_id: x.roller_id, dim_key: x.dim_key, kg: Number(x.kg), rollers: Number(x.rollers) }; });
       setOnTools(o); setLoadedOn(true); }); }, [factory, machine.id]);
   useEffect(() => { if (!TOOL_LIFE || !loadedOn) return;
-    setTrows(cur => { const n = { ...cur }; TRACKED.forEach(tt => { if (!n[tt]) n[tt] = startRows(onTools[tt]); }); return n; }); }, [loadedOn, onTools]);
-    const setRows = (tt: string, r: TRow[]) => setTrows({ ...trows, [tt]: r });
-  const setRow = (tt: string, i: number, patch: Partial<TRow>) => setRows(tt, (trows[tt] ?? []).map((r, j) => j === i ? { ...r, ...patch } : r));
-  // Which tool the simple view is about. Editing: the tools this entry saved. New entry: the tool on the machine now.
-  const simpleBase = (tt: string): { lead: TRow | null; mainId: string | null; otherSize: string | null } | null => {
-    const rs = init.toolRows?.[tt];
-    if (rs) return simpleShape(rs) ? { lead: rs.length === 2 ? rs[0] : null, mainId: rs[rs.length - 1].tool_id, otherSize: null } : null;
-    if (!loadedOn) return null;
-    const on = onTools[tt];
-    if (!on) return { lead: null, mainId: null, otherSize: null };
-    if (chosen && on.roller_id !== chosen)   // left on from another roller size: take it off with 0 kg, a new one goes on
-      return { lead: { tool_id: on.id, dim_key: null, kg: '0', outcome: 'REMOVED' }, mainId: null, otherSize: rolls.find(r => r.id === on.roller_id)?.roller_size ?? 'another size' };
-    return { lead: null, mainId: on.id, otherSize: null };
-  };
-  // The rows that are checked and saved for a tool type
-  const effRows = (tt: string): TRow[] => {
-    const b = mode[tt] === 'detail' ? null : simpleBase(tt);
-    if (!b) return trows[tt] ?? [];
-    const sp = simp[tt] ?? { outcome: 'ON' as Outcome, dim: null };
-    const main: TRow = { tool_id: b.mainId, dim_key: b.mainId ? null : sp.dim, kg: kg > 0 ? String(kg) : '', outcome: sp.outcome };
-    return b.lead ? [b.lead, main] : [main];
-  };
-  const toDetail = (tt: string) => { setTrows({ ...trows, [tt]: effRows(tt) }); setMode({ ...mode, [tt]: 'detail' }); };
+    setPlans(cur => { const n = { ...cur }; TRACKED.forEach(tt => { if (!n[tt]) n[tt] = blankPlan(onTools[tt]?.id ?? null); }); return n; }); }, [loadedOn, onTools]);
+  const setPlan = (tt: string, patch: Partial<Plan>) => setPlans({ ...plans, [tt]: { ...(plans[tt] ?? blankPlan(null)), ...patch } });
+  const setChange = (tt: string, i: number, patch: Partial<Change>) => { const p = plans[tt]; if (p) setPlan(tt, { changes: p.changes.map((c, j) => j === i ? { ...c, ...patch } : c) }); };
+  // The tool left on the machine is for another roller size: it must come off with 0 kg (the size changed on this header)
+  const otherSize = (tt: string) => { const p = plans[tt]; const on = onTools[tt]; return !!(p?.prev && on && on.id === p.prev && chosen && on.roller_id !== chosen); };
+  const effPlan = (tt: string): Plan | null => { const p = plans[tt]; return !p ? null : otherSize(tt) ? { ...p, start: 'CHANGED' } : p; };
+  const effRows = (tt: string): TRow[] => { const p = effPlan(tt); return p && kg > 0 ? planRows(p, kg) : []; };
     const addSize = async () => {   // any roller size can be entered, even if no tools were ever ordered for it
     const name = newSize.trim().replace(/\s+/g, ' '); const party = newParty.trim().replace(/\s+/g, ' ');
     if (!name) put('newsize', 'Type the roller size.');
@@ -148,6 +196,7 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
     if (!(kg > 0)) E.weight = 'Enter the weight of the rollers forged, in kg.';
     if (!batch.trim()) E.batch = 'Enter the batch number.';
     if (!heat.trim()) E.heat = 'Enter the heat number.';
+    if (wire.trim().length > 40) E.wire = 'Wire size can be at most 40 characters.';
     const tools: Record<string, number> = {}; TOOLS.forEach(k => { if (TOOL_LIFE && TRACKED.includes(k)) return; const q = num(t[k] ?? ''); if (q > 0) tools[k] = q; });
     for (const k of TOOLS) {
       if (!ambiguous(k)) continue;
@@ -157,7 +206,8 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
     }
     if (TOOL_LIFE && kg > 0) {
       for (const tt of TRACKED) {
-        const rows = effRows(tt); const why = problem(tn(tt), rows, kg, onTools[tt], chosen);
+        const pl = effPlan(tt); if (!pl) { E[`tool:${tt}`] = `Still loading the ${tn(tt)} on this machine. Try again in a moment.`; continue; }
+        const rows = effRows(tt); const why = planProblem(pl, kg) || problem(tn(tt), rows, kg, onTools[tt], chosen);
         if (why) E[`tool:${tt}`] = why;
         else if (rows.some(r => !r.tool_id && r.dim_key === null && sizes(tt).length > 1)) E[`tool:${tt}`] = `Choose the size of the new ${tn(tt)}.`;
       }
@@ -167,7 +217,8 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
     const picks: Record<string, { dim_key: string; qty: number }[]> = {};
     TOOLS.forEach(k => { if (ambiguous(k)) picks[k] = sizes(k).map(([d]) => ({ dim_key: d, qty: num(pv(k, d)) })).filter(x => x.qty > 0); });
     setBusy(true);
-    const { data, error } = await rpcData<{ id: string; short: Record<string, number> }>('shift_entry_save', { p_id: init.id ?? null, p_factory: factory, p_date: date, p_shift: shift, p_machine: machine.id, p_status: 'RAN', p_roller: chosen, p_operator: op, p_rollers: null, p_tools: tools, p_note: note, p_weight: kg, p_batch: batch.trim(), p_heat: heat.trim(), p_picks: picks, p_toolrows: TOOL_LIFE ? TRACKED.flatMap(tt => toolPayload(tt, effRows(tt))) : null });
+    // shift_line_save = the normal save + the wire size + the automatic Off machine record when the header changed size (migration 44)
+    const { data, error } = await rpcData<{ id: string; short: Record<string, number> }>('shift_line_save', { p_id: init.id ?? null, p_factory: factory, p_date: date, p_shift: shift, p_machine: machine.id, p_roller: chosen, p_operator: op, p_tools: tools, p_note: note, p_weight: kg, p_batch: batch.trim(), p_heat: heat.trim(), p_picks: picks, p_toolrows: TOOL_LIFE ? TRACKED.flatMap(tt => toolPayload(tt, effRows(tt))) : null, p_wire: wire.trim() || null });
     setBusy(false);
         if (error) { fail({ form: `Could not save: ${error.message}` }); return; }
     const short = Object.entries(data?.short ?? {});
@@ -175,7 +226,8 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
     window.dispatchEvent(new Event('stock-check')); onSaved();
   };
   const opName = ops.find(o => o.id === op)?.name;
-  const toolWords = TOOL_LIFE ? TRACKED.map(tt => { const rs = effRows(tt); const last = rs[rs.length - 1]; return last ? `${tn(tt)} ${rs.length > 1 && !simpleBase(tt)?.lead ? 'changed' : last.outcome === 'ON' ? (last.tool_id ? 'still on' : 'new, still on') : last.outcome === 'WORN_OUT' ? 'worn out' : 'taken off'}` : ''; }).filter(Boolean) : [];
+  const toolWords = TOOL_LIFE ? TRACKED.map(tt => { const p = effPlan(tt); if (!p) return ''; const n = p.changes.length;
+    return `${tn(tt)}${n ? ` changed ${n === 1 ? 'once' : `${n} times`},` : ''} ${p.end === 'ON' ? 'still running' : p.end === 'WORN_OUT' ? 'worn out' : 'taken off'} at the end`; }).filter(Boolean) : [];
   const summary = [mname(machine.id), chosenRoll ? chosenRoll.roller_size : 'no roller size yet', opName ?? 'no operator yet', kg > 0 ? `${kg} kg` : 'no weight yet'].join(' · ') + (calc != null ? ` = ${calc.toLocaleString('en-IN')} rollers` : '') + (toolWords.length ? ` · ${toolWords.join(' · ')}` : '');
   const others = TOOLS.filter(k => !(TOOL_LIFE && TRACKED.includes(k)));
   return (<div ref={root} onChange={onFieldChange} onKeyDown={enterTo(save, busy)} className="rounded-xl bg-slate-800 p-3 space-y-3">
@@ -209,48 +261,53 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
           : !rate ? <span className="font-bold text-red-400">Rollers per kg not set for this size. Ask the owner.</span>
           : <span className="text-slate-400">Enter the weight to see the roller count</span>}</div></div>
       <Err errs={errs} k="weight"/>
-      <div className="grid grid-cols-2 gap-3 max-w-xl">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-w-3xl">
         <label className="block" data-k="batch"><span className={lbl}>Batch no.</span><input autoCapitalize="characters" className={inp + ring(errs, 'batch')} value={batch} onChange={e => setBatch(e.target.value)}/><Err errs={errs} k="batch"/></label>
-        <label className="block" data-k="heat"><span className={lbl}>Heat no.</span><input autoCapitalize="characters" className={inp + ring(errs, 'heat')} value={heat} onChange={e => setHeat(e.target.value)}/><Err errs={errs} k="heat"/></label></div>
+        <label className="block" data-k="heat"><span className={lbl}>Heat no.</span><input autoCapitalize="characters" className={inp + ring(errs, 'heat')} value={heat} onChange={e => setHeat(e.target.value)}/><Err errs={errs} k="heat"/></label>
+        <label className="block" data-k="wire"><span className={lbl}>Wire size</span><input className={inp + ring(errs, 'wire')} value={wire} onChange={e => { setWire(e.target.value); setWireTyped(true); }}/><Err errs={errs} k="wire"/></label></div>
     </Step>
 
     <Step n={3} title="Tools">
+      {TOOL_LIFE && <>{prevGap && <div className="rounded-lg bg-amber-400/10 border border-amber-500 px-3 py-2 space-y-2">
+          <div className="text-amber-300 font-semibold">⚠ The {prevGap.label} for {mname(machine.id)} is not entered yet. Enter it first, so the tool left running on this header is right. If the header did not run, mark it “Not running” there.</div>
+          {goShift && <button className={btn2} onClick={() => goShift(prevGap.date, prevGap.shift)}>Open the {prevGap.label}</button>}</div>}
+        <ToolGuide/></>}
       {TOOL_LIFE && TRACKED.map(tt => {
-        const on = onTools[tt]; const rows = effRows(tt); const msg = kg > 0 ? problem(tn(tt), rows, kg, on, chosen) : ''; const done = kg > 0 && !msg;
-        const b = mode[tt] === 'detail' ? null : simpleBase(tt); const sp = simp[tt] ?? { outcome: 'ON' as Outcome, dim: null };
-        const sizePick = (val: string | null, set: (v: string | null) => void) => sizes(tt).length > 1
-          ? <label className="block max-w-md"><span className={lbl}>Size of the new {tn(tt)}</span><select className={inp} value={val === null ? '__none' : val} onChange={e => set(e.target.value === '__none' ? null : e.target.value)}><option value="__none">Choose the size</option>{sizes(tt).map(([d, n]) => <option key={d} value={d}>{d || '(no size recorded)'} · {n} in stock</option>)}</select></label>
+        const on = onTools[tt]; const p = effPlan(tt); const forced = otherSize(tt);
+        const msg = kg > 0 && p ? (planProblem(p, kg) || problem(tn(tt), effRows(tt), kg, on, chosen)) : '';
+        const sizePick = (val: string | null, set: (v: string | null) => void, what: string) => sizes(tt).length > 1
+          ? <label className="block max-w-md"><span className={lbl}>Size of the {what}</span><select className={inp} value={val === null ? '__none' : val} onChange={e => set(e.target.value === '__none' ? null : e.target.value)}><option value="__none">Choose the size</option>{sizes(tt).map(([d, n]) => <option key={d} value={d}>{d || '(no size recorded)'} · {n} in stock</option>)}</select></label>
           : <div className="text-sm text-slate-400">Size: {val ?? (sizes(tt)[0] ? (sizes(tt)[0][0] || '(no size recorded)') : 'no stock recorded')}</div>;
-        return (<div key={tt} data-k={`tool:${tt}`} className="rounded-xl border border-slate-700 p-3 space-y-3">
-          <div className="flex items-center gap-2 flex-wrap"><div className="font-bold text-amber-300 text-lg">{tn(tt)}</div>
-            {mode[tt] === 'detail' && <div className={`ml-auto font-bold ${done ? 'text-green-400' : 'text-slate-400'}`}>{done ? '✓ ' : ''}{assigned(rows)} of {kg > 0 ? kg : 0} kg given</div>}</div>
+        const segs = p && kg > 0 && !planProblem(p, kg) ? segments(p, kg) : [];
+        return (<div key={tt} data-k={`tool:${tt}`} className="rounded-xl border border-slate-700 p-3 space-y-4">
+          <div className="font-bold text-amber-300 text-xl">{tn(tt)}</div>
+          {!p ? <div className="text-slate-400">Loading the tools on this machine…</div> : <>
+            <div className="space-y-2"><div className="font-bold">① Start of the shift</div>
+              {p.prev ? <>
+                <div className="text-sky-400">{on && on.id === p.prev ? `Left running on this header: ${on.dim_key || 'size not recorded'} · ${on.kg} kg and ${on.rollers.toLocaleString('en-IN')} rollers so far` : `The ${tn(tt)} that was on this header`}</div>
+                {forced ? <div className="rounded-lg bg-amber-400/10 border border-amber-500 px-3 py-2 text-amber-300 font-semibold">It was for size {rolls.find(r => r.id === on?.roller_id)?.roller_size ?? 'another size'}. It is taken off now with 0 kg, and a new one goes on for this size.</div>
+                  : <Choice opts={[['KEPT', 'Kept using it'], ['CHANGED', 'Changed it before forging']]} val={p.start} set={v => setPlan(tt, { start: v as Plan['start'] })}/>}
+                {p.start === 'CHANGED' || forced ? <>
+                  <div><div className={lbl}>The old {tn(tt)} was</div><Choice opts={OFF_OPTS} val={p.startOld} set={v => setPlan(tt, { startOld: v as Off })} warn="WORN_OUT"/></div>
+                  {sizePick(p.firstDim, v => setPlan(tt, { firstDim: v }), `new ${tn(tt)}`)}</> : null}
+              </> : <><div className="font-semibold">No {tn(tt)} was running, so a new one was put on at the start.</div>{sizePick(p.firstDim, v => setPlan(tt, { firstDim: v }), `new ${tn(tt)}`)}</>}</div>
 
-          {mode[tt] !== 'detail' && !b && <div className="text-slate-400">Loading the tools on this machine…</div>}
-          {b && <>
-            {b.lead && <div className="rounded-lg bg-amber-400/10 border border-amber-500 px-3 py-2 text-amber-300 font-semibold">The {tn(tt)} on this machine was for size {b.otherSize ?? 'another size'}. It will be taken off (still usable), and a new one put on.</div>}
-            {b.mainId
-              ? <div className="text-sky-400">{on && on.id === b.mainId ? `On this machine: ${on.dim_key || 'size not recorded'} · ${on.kg} kg and ${on.rollers.toLocaleString('en-IN')} rollers so far` : `The ${tn(tt)} that was on this machine`}</div>
-              : <>{!b.lead && <div className="font-semibold">{init.toolRows?.[tt] ? `New ${tn(tt)} put on in this line` : `No ${tn(tt)} was on this machine, so a new one was put on.`}</div>}
-                  {sizePick(sp.dim, v => setSimp({ ...simp, [tt]: { ...sp, dim: v } }))}</>}
-            <div><div className={lbl}>At the end of this line, this {tn(tt)} is</div>
-              <div className="flex gap-2 flex-wrap">{SIMPLE_OUT.map(([o, label]) => <button key={o} aria-pressed={sp.outcome === o} onClick={() => setSimp({ ...simp, [tt]: { ...sp, outcome: o } })}
-                className={`min-h-12 px-5 rounded-xl border-2 text-lg font-bold ${sp.outcome === o ? (o === 'WORN_OUT' ? 'border-red-500 bg-red-600/20' : 'border-amber-400 bg-amber-400/20') : 'border-slate-700 bg-slate-900'}`}>{sp.outcome === o ? '✓ ' : ''}{label}</button>)}</div></div>
-            <div className="text-sm text-slate-400">{kg > 0 ? `All ${kg} kg of this line is counted on this ${tn(tt)}.` : `The line weight is counted on this ${tn(tt)}.`}</div>
-            <button className="text-sky-400 font-bold underline min-h-10" onClick={() => toDetail(tt)}>Changed the {tn(tt)} during this line? Enter each one ›</button>
-          </>}
+            <div className="space-y-2"><div className="font-bold">② Changed during the shift?</div>
+              {!p.changes.length && <div className="text-sm text-slate-400">No change. If the operator changed it, tap the button and enter the container weight at that time.</div>}
+              {p.changes.map((c, i) => (<div key={i} className="rounded-lg bg-slate-800 p-3 space-y-2">
+                <div className="flex gap-3 flex-wrap items-end">
+                  <label className="block w-56"><span className={lbl}>Change {i + 1}: container weight (kg)</span><input inputMode="decimal" className={inp} value={c.at} onChange={e => setChange(tt, i, { at: e.target.value })}/></label>
+                  <div><div className={lbl}>The {tn(tt)} taken off was</div><Choice opts={OFF_OPTS} val={c.old} set={v => setChange(tt, i, { old: v as Off })} warn="WORN_OUT"/></div></div>
+                {sizePick(c.dim, v => setChange(tt, i, { dim: v }), `new ${tn(tt)}`)}
+                <button className="text-red-400 font-bold underline min-h-10" onClick={() => setPlan(tt, { changes: p.changes.filter((_, j) => j !== i) })}>Remove this change</button></div>))}
+              <button className={btn2} onClick={() => setPlan(tt, { changes: [...p.changes, { at: '', old: 'WORN_OUT', dim: null }] })}>＋ {tn(tt)} changed during the shift</button></div>
 
-          {mode[tt] === 'detail' && <>
-            {rows.map((r, i) => (<div key={i} className="rounded-lg bg-slate-800 p-3 space-y-2">
-              {r.tool_id ? <div className="text-sky-400">Already on this machine{on && on.id === r.tool_id ? `: ${on.dim_key || 'size not recorded'} · ${on.kg} kg and ${on.rollers.toLocaleString('en-IN')} rollers so far` : ''}</div>
-                : <div className="font-semibold">New {tn(tt)} put on</div>}
-              {!r.tool_id && sizePick(r.dim_key, v => setRow(tt, i, { dim_key: v }))}
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block"><span className={lbl}>kg forged with it</span><input inputMode="decimal" className={inp} value={r.kg} onChange={e => setRow(tt, i, { kg: e.target.value })}/></label>
-                <label className="block"><span className={lbl}>What happened to it</span><select className={inp} value={r.outcome} onChange={e => setRow(tt, i, { outcome: e.target.value as Outcome })}>{outcomes(i, rows.length).map(o => <option key={o} value={o}>{OUTCOME_LABEL[o]}</option>)}</select></label></div>
-              {!r.tool_id && rows.length > 1 && <button className="text-red-400 font-bold underline min-h-10" onClick={() => setRows(tt, removeRow(rows, i))}>Remove this tool</button>}
-            </div>))}
-            <div className="flex gap-3 flex-wrap items-center"><button className={btn2} onClick={() => setRows(tt, addRow(rows))}>＋ Another {tn(tt)} was put on</button>
-              {(!init.toolRows?.[tt] || simpleShape(init.toolRows[tt])) && <button className="text-sky-400 font-bold underline min-h-10" onClick={() => setMode({ ...mode, [tt]: 'simple' })}>‹ Back to the simple view</button>}</div>
+            <div className="space-y-2"><div className="font-bold">③ End of the shift: the {tn(tt)} on the header is</div>
+              <Choice opts={END_OPTS} val={p.end} set={v => setPlan(tt, { end: v as Outcome })} warn="WORN_OUT"/></div>
+
+            {segs.length > 0 && <div className="rounded-lg bg-slate-800 px-3 py-2 space-y-1"><div className="text-sm font-semibold text-slate-300">What will be recorded</div>
+              {segs.map((g, i) => { const k = n2(g.to - g.from); const oldOff = i === 0 && !!p.prev && (p.start === 'CHANGED' || forced); const no = i + 1 - (p.prev && (p.start === 'CHANGED' || forced) ? 1 : 0);
+                return <div key={i} className="text-sky-400">{oldOff ? `Old ${tn(tt)}: 0 kg in this shift` : `${tn(tt)} ${no}${g.before ? ' (from before)' : ''}: ${n2(g.from)} → ${n2(g.to)} kg = ${k} kg${rate ? ` ≈ ${Math.round(k * rate).toLocaleString('en-IN')} rollers` : ''}`} · {OUTCOME_LABEL[g.outcome]}</div>; })}</div>}
           </>}
           {msg && !errs[`tool:${tt}`] && <div className="text-red-400 text-sm font-semibold">{msg}</div>}
           <Err errs={errs} k={`tool:${tt}`}/>
@@ -355,8 +412,8 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
   };
   
   const openForm = (m: HeaderMachine, e?: ShiftEntry) => setForm({ machine: m.id, init: e
-  ? { id: e.id, roller: e.roller_id ?? undefined, operator: e.operator_id ?? undefined, weight: e.weight_kg != null ? String(e.weight_kg) : '', batch: e.batch_no ?? '', heat: e.heat_no ?? '', rate: e.rollers_per_kg != null ? String(e.rollers_per_kg) : undefined, note: e.note ?? '', tools: sumTools(tools[e.id]), picks: picksOf(tools[e.id]), toolRows: rowsFromUse(toolUse[e.id], e.id) }
-  : { roller: m.current_roller_id ?? defs[m.id]?.roller, operator: defs[m.id]?.operator } });
+  ? { id: e.id, roller: e.roller_id ?? undefined, operator: e.operator_id ?? undefined, weight: e.weight_kg != null ? String(e.weight_kg) : '', batch: e.batch_no ?? '', heat: e.heat_no ?? '', wire: e.wire_size ?? '', rate: e.rollers_per_kg != null ? String(e.rollers_per_kg) : undefined, note: e.note ?? '', tools: sumTools(tools[e.id]), picks: picksOf(tools[e.id]), toolRows: rowsFromUse(toolUse[e.id], e.id) }
+  : { roller: defs[m.id]?.roller ?? m.current_roller_id ?? undefined, operator: defs[m.id]?.operator } /* the header's last shift line first */ });
 
   
   return (<div ref={pe.root} onChange={pe.onFieldChange} className="space-y-5">
@@ -385,10 +442,11 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
         {list.map(e => <div key={e.id} className="rounded-xl bg-slate-800 px-3 py-2 space-y-1">
                    {e.status === 'NOT_RUNNING' ? <div><div className="font-bold text-slate-300">Not running this shift</div>{e.note && <div className="text-amber-300 text-sm font-semibold">Reason: {e.note}</div>}</div>
                         : <><div className="flex items-center gap-2 flex-wrap"><span className="text-lg font-extrabold">{rollerLabel(factory, sizeOf.get(e.roller_id ?? '') ?? '—')}</span>{partyOf.get(e.roller_id ?? '') && <span className="text-slate-400 text-sm">{partyOf.get(e.roller_id ?? '')}</span>}<span className="text-slate-300">{e.operator_id ? opName.get(e.operator_id) ?? 'Operator' : 'No operator'}</span><span className="ml-auto text-xl font-extrabold text-amber-300">{e.rollers_forged.toLocaleString('en-IN')} rollers{e.weight_kg != null ? ` · ${Number(e.weight_kg).toLocaleString('en-IN')} kg` : ''}</span></div>
-                            {(e.batch_no || e.heat_no) && <div className="text-slate-300 text-sm">Batch {e.batch_no ?? '—'} · Heat {e.heat_no ?? '—'}{e.rollers_per_kg != null ? ` · ${e.rollers_per_kg} rollers per kg` : ''}</div>}
+                            {(e.batch_no || e.heat_no) && <div className="text-slate-300 text-sm">Batch {e.batch_no ?? '—'} · Heat {e.heat_no ?? '—'}{e.wire_size ? ` · Wire ${e.wire_size}` : ''}{e.rollers_per_kg != null ? ` · ${e.rollers_per_kg} rollers per kg` : ''}</div>}
               {(tools[e.id]?.length ?? 0) > 0 && <div className="text-slate-300">Tools used: {tools[e.id].map(x => `${tn(x.tool_type)}${x.dim_key ? ` (${x.dim_key})` : ''} × ${x.qty}`).join(' · ')}</div>}
-                            {(toolUse[e.id]?.length ?? 0) > 0 && <div className="space-y-0.5">{toolUse[e.id].map(u => (<div key={u.tool_type + u.seq} className="text-sm text-sky-400">
-                {tn(u.tool_type)}{u.tool?.dim_key ? ` (${u.tool.dim_key})` : ''}: {u.kg} kg{e.rollers_per_kg != null ? ` · ${Math.round(u.kg * e.rollers_per_kg).toLocaleString('en-IN')} rollers` : ''} · {OUTCOME_LABEL[u.outcome]}{u.tool && u.tool.mounted_entry_id !== e.id ? ' · continued from an earlier line' : ''}</div>))}</div>}
+                            {(toolUse[e.id]?.length ?? 0) > 0 && <div className="space-y-0.5">{toolUse[e.id].map((u, i, all) => { const from = n2(all.filter((x, j) => j < i && x.tool_type === u.tool_type).reduce((a, x) => a + Number(x.kg), 0)); const k = Number(u.kg);
+                return (<div key={u.tool_type + u.seq} className="text-sm text-sky-400">
+                {tn(u.tool_type)}{u.tool?.dim_key ? ` (${u.tool.dim_key})` : ''}: {k === 0 ? '0 kg, taken off before forging' : `${from}–${n2(from + k)} kg = ${k} kg`}{k > 0 && e.rollers_per_kg != null ? ` · ${Math.round(k * e.rollers_per_kg).toLocaleString('en-IN')} rollers` : ''} · {OUTCOME_LABEL[u.outcome]}{u.tool && u.tool.mounted_entry_id !== e.id ? ' · from before' : ''}</div>); })}</div>}
               {Object.keys(e.short ?? {}).length > 0 && <div className="text-amber-300 text-sm font-semibold">⚠ Stock was short: {Object.entries(e.short).map(([k, q]) => `${tn(k)} (${q})`).join(', ')}</div>}
                             {e.note && <div className="text-slate-400 text-sm">Remarks: {e.note}</div>}</>}
           {canEdit && <div className="flex gap-2 flex-wrap pt-1">
@@ -401,7 +459,7 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">{NR_REASONS.map(r => <button key={r} onClick={() => setNrText(r === 'Other' ? '' : r)} className={`min-h-12 rounded-xl border-2 text-lg font-bold ${nrText === r ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>{r}</button>)}</div>
           <label className="block" data-k={`nr:${m.id}`} onKeyDown={enterTo(() => notRunning(m, nrText), busy)}><span className={lbl}>Remarks (tap a reason above, or type)</span><input className={inp + ring(pe.errs, `nr:${m.id}`)} value={nrText} onChange={e => setNrText(e.target.value)}/><Err errs={pe.errs} k={`nr:${m.id}`}/></label>
           <div className="flex gap-2 flex-wrap"><button className={btn} disabled={busy} onClick={() => notRunning(m, nrText)}>Save</button><button className={btn2} onClick={() => setNr(null)}>Cancel</button></div></div>}
-        {showForm && form && <EntryForm key={form.init.id ?? 'new'} factory={factory} date={date} shift={shift} machine={m} rolls={rolls} ops={ops} init={form.init} onSaved={after} onCancel={() => setForm(null)} setMsg={setMsg} reloadOps={loadOps} reloadRolls={loadRolls}/>}
+        {showForm && form && <EntryForm key={form.init.id ?? 'new'} factory={factory} date={date} shift={shift} machine={m} rolls={rolls} ops={ops} init={form.init} onSaved={after} onCancel={() => setForm(null)} setMsg={setMsg} goShift={(d, sh) => { setDate(d); setShift(sh); }} reloadOps={loadOps} reloadRolls={loadRolls}/>}
       </div>); })}
       {!machines.length && <p className="text-slate-500 text-center py-6">No header machines found for {factory}.</p>}</div>
   </div>);

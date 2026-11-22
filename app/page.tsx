@@ -206,13 +206,14 @@ const periodLabel = per === 'y' ? `FY ${fy}-${String(fy + 1).slice(2)}` : per ==
     if (picked.some(t => !has(t))) { openEdit(); fe.fail({ 'info:rform': 'Add the tool details for this roller size and tap Save. Then send the order.' }); return; }
     fe.fail({});
     setBusy(true);
-    const m = machines.find(x => x.id === mid)!;
-    let runId = runs.find(r => r.machine_id === mid)?.id ?? null;
-    if (m.current_roller_id !== rid) {   // different roller size on this header = new production run
+    // Ordering does not change the size running on the header: the shift sheet sets that (migration 45).
+    // A production run record is still opened when the order is for a different size than the header's active run.
+    const run = runs.find(r => r.machine_id === mid);
+    let runId = run?.id ?? null;
+    if (run?.roller_id !== rid) {
       await supabase.from('production_runs').update({ status: 'COMPLETED', ended_at: new Date().toISOString() }).eq('machine_id', mid).eq('status', 'ACTIVE');
       const { data } = await supabase.from('production_runs').insert({ machine_id: mid, roller_id: rid }).select().single();
       runId = data?.id ?? null;
-      await supabase.from('header_machines').update({ current_roller_id: rid }).eq('id', mid);
     }
     const gid = uuid();
     const base = { order_group: gid, factory_id: factory, machine_id: mid, run_id: runId, roller_id: rid, roller_qty: rq, priority: prio };

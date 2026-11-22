@@ -292,6 +292,7 @@ function TakeDown({ factory, rolls, onDone, setMsg }: { factory: string; rolls: 
     <section ref={root} onChange={onFieldChange} onKeyDown={enterTo(save, busy)} className="rounded-2xl border-2 border-slate-700 bg-slate-900 p-4 space-y-3">
       <h3 className="text-xl font-bold">Roller taken off the header machine</h3>
       <p className="text-slate-400 text-sm">This is the run notebook: wire size and batta details for a size. Tools used and rollers forged go on the Shift Sheet.</p>
+      <p className="text-sky-400 text-sm font-semibold">When the shift sheet shows a header started another size, this record is saved by itself (marked “from shift sheet”). Use this form only for anything the shift sheet did not cover.</p>
       <div className="grid sm:grid-cols-2 gap-3">
         <label className="block"><span className={lbl}>Header machine</span><select className={inp} value={mid} onChange={e => pickMachine(e.target.value)}><option value="">Choose machine</option>{machines.map(m => <option key={m.id} value={m.id}>{mname(m.id)}</option>)}</select></label>
         <label className="block" data-k="date"><span className={lbl}>Date taken down</span><input type="date" className={inp + ring(errs, 'date')} value={date} onChange={e => setDate(e.target.value)}/><Err errs={errs} k="date"/></label>
@@ -304,7 +305,7 @@ function TakeDown({ factory, rolls, onDone, setMsg }: { factory: string; rolls: 
       <Err errs={errs} k="form"/>
       <button className={btn} disabled={busy} onClick={save}>Save record</button></section>
     {recent.length > 0 && <section className="rounded-2xl border-2 border-slate-700 bg-slate-900 p-4 space-y-2"><h3 className="text-xl font-bold">Recent records</h3>
-      {recent.map(r => <div key={r.id} className="rounded-xl bg-slate-800 px-3 py-2"><b>{rollerLabel(factory, sizeParty(rolls.find(x => x.id === r.roller_id)))}</b> · {dd(r.taken_down_on)}{r.machine_id ? ` · ${mname(r.machine_id)}` : ''}{r.wire_size ? ` · Wire ${r.wire_size}` : ''}{r.last_batta ? ` · Batta ${r.last_batta}` : ''}{r.extra_batta ? ` + ${r.extra_batta}` : ''}</div>)}</section>}
+      {recent.map(r => <div key={r.id} className="rounded-xl bg-slate-800 px-3 py-2"><b>{rollerLabel(factory, sizeParty(rolls.find(x => x.id === r.roller_id)))}</b> · {dd(r.taken_down_on)}{r.machine_id ? ` · ${mname(r.machine_id)}` : ''}{r.wire_size ? ` · Wire ${r.wire_size}` : ''}{r.last_batta ? ` · Batta ${r.last_batta}` : ''}{r.extra_batta ? ` + ${r.extra_batta}` : ''}{r.entry_id && <span className="ml-2 rounded-md bg-sky-700 text-white px-2 py-0.5 text-xs font-bold">from shift sheet</span>}</div>)}</section>}
   </div>);
 }
 

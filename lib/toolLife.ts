@@ -51,6 +51,63 @@ export const toolPayload = (tt: string, rows: TRow[]) =>
   rows.map(r => ({ tool_type: tt, tool_id: r.tool_id, ...(r.dim_key !== null ? { dim_key: r.dim_key } : {}), kg: kgOf(r), outcome: r.outcome }));
 
 
+// ---- Tool changes by container weight ----
+// The container starts at 0 kg each shift (and for each new roller size). The operator tells the container weight at
+// each tool change; the kg forged with each tool is the gap between changes. These rows go to the database unchanged.
+export type Off = 'WORN_OUT' | 'REMOVED';
+export type Change = { at: string; old: Off; dim: string | null };   // at = container kg when the change happened; old = what happened to the tool taken off
+export type Plan = {
+  prev: string | null;            // the tool on the machine when the line started (null = none)
+  start: 'KEPT' | 'CHANGED';      // CHANGED = taken off before forging anything (0 kg in this line)
+  startOld: Off;                  // what happened to it, when CHANGED
+  firstDim: string | null;        // size of the tool put on at the start (when there was none, or it was changed)
+  changes: Change[]; end: Outcome };
+export const blankPlan = (prev: string | null): Plan => ({ prev, start: 'KEPT', startOld: 'REMOVED', firstDim: null, changes: [], end: 'ON' });
+export const atKg = (v: string) => { const s = v.replace(/,/g, '').trim(); const x = s === '' ? NaN : Number(s); return Number.isFinite(x) ? x : NaN; };
+
+// One tool of the line, from the container weight it went on at to the one it came off at
+export type Seg = { tool_id: string | null; dim_key: string | null; from: number; to: number; outcome: Outcome; before: boolean };
+export function segments(p: Plan, weight: number): Seg[] {
+  const out: Seg[] = [];
+  if (p.prev && p.start === 'CHANGED') out.push({ tool_id: p.prev, dim_key: null, from: 0, to: 0, outcome: p.startOld, before: true });
+  const marks = p.changes.map(c => atKg(c.at));
+  const starts = [0, ...marks]; const ends = [...marks, weight];
+  const tools = [p.prev && p.start === 'KEPT' ? { tool_id: p.prev, dim_key: null } : { tool_id: null, dim_key: p.firstDim }, ...p.changes.map(c => ({ tool_id: null, dim_key: c.dim }))];
+  const outs: Outcome[] = [...p.changes.map(c => c.old), p.end];
+  tools.forEach((t, i) => out.push({ ...t, from: starts[i], to: ends[i], outcome: outs[i], before: !!t.tool_id }));
+  return out;
+}
+// The rows saved for the line: kg = the gap between changes
+export const planRows = (p: Plan, weight: number): TRow[] =>
+  segments(p, weight).map(s => ({ tool_id: s.tool_id, dim_key: s.dim_key, kg: Number.isFinite(s.to - s.from) ? String(n2(s.to - s.from)) : '', outcome: s.outcome }));
+// A saved line back into the boxes the clerk filled in
+export function planFromRows(rows: TRow[]): Plan {
+  if (!rows.length) return blankPlan(null);
+  const p = blankPlan(rows[0].tool_id);
+  let i = 0;
+  if (rows[0].tool_id && rows.length > 1 && kgOf(rows[0]) === 0 && rows[0].outcome !== 'ON') { p.start = 'CHANGED'; p.startOld = rows[0].outcome as Off; i = 1; }
+  if (!rows[i].tool_id) p.firstDim = rows[i].dim_key;
+  let mark = 0;
+  for (let j = i + 1; j < rows.length; j++) {
+    mark = n2(mark + (Number.isNaN(kgOf(rows[j - 1])) ? 0 : kgOf(rows[j - 1])));
+    p.changes.push({ at: String(mark), old: rows[j - 1].outcome as Off, dim: rows[j].dim_key });
+  }
+  p.end = rows[rows.length - 1].outcome;
+  return p;
+}
+// What to tell the clerk about the change weights, or ''
+export function planProblem(p: Plan, weight: number): string {
+  let last = 0;
+  for (let i = 0; i < p.changes.length; i++) {
+    const v = atKg(p.changes[i].at);
+    if (Number.isNaN(v) || v < 0) return `Change ${i + 1}: enter the container weight in kg when the tool was changed.`;
+    if (v < last) return `Change ${i + 1}: the weight must be ${last} kg or more. Changes go in order.`;
+    if (v > weight) return `Change ${i + 1}: the weight cannot be more than the ${weight} kg forged in this line.`;
+    last = v;
+  }
+  return '';
+}
+
 // A saved row of a line, with a few facts about its tool (as loaded for editing)
 export type UseRow = ShiftToolUse & { tool: { id: string; roller_id: string; dim_key: string; mounted_entry_id: string } | null };
 
