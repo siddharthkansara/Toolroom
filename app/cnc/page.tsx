@@ -119,7 +119,7 @@ function Cnc() {
   }
 
     const bcard = ({ k, items }: { k: string; items: OrderFull[] }) => { const f = items[0]; const isOpen = !!openB[k];
-        return (<div key={k} className="rounded-xl border-2 border-slate-700 bg-slate-900">
+        return (<div key={k} className={`rounded-xl border-2 transition-colors ${isOpen ? 'border-4 border-amber-500 bg-amber-400/30 ring-4 ring-amber-500/40 shadow-lg' : 'border-slate-700 bg-slate-900'}`}>
       <button onClick={() => setOpenB({ ...openB, [k]: !isOpen })} className="w-full text-left px-4 py-3 min-h-20 space-y-1">
         <div className="flex items-center gap-2 flex-wrap"><span className="text-2xl font-extrabold">{rollerLabel(f.factory_id, sizeParty(f.roller))}</span>
                     {items.some(o => o.priority_changed_at) && <span className="rounded px-2 text-sm font-bold bg-blue-600 text-white">⬆ Priority changed</span>}{items.some(o => o.notes) && <span title="Has a note">📝</span>}
