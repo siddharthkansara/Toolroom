@@ -1,6 +1,6 @@
 # Toolroom PWA: everything built after the 7 Nov handoff
 
-Written 17 Nov 2026 (section 8 added 18 Nov, section 9 added 22 Nov) so a Claude Code session can continue the earlier chat. Read `HANDOFF.md` first. The repo code is the source of truth. This file was written from the chat, where the code was edited on scratch copies and then pasted by the owner, so check each item against the repo. Items marked UNCONFIRMED were delivered but the owner has not said they tested them.
+Written 17 Nov 2026 (section 8 added 18 Nov, section 9 added 22 Nov, sections 10-11 added 27 Nov) so a Claude Code session can continue the earlier chat. Read `HANDOFF.md` first. The repo code is the source of truth. This file was written from the chat, where the code was edited on scratch copies and then pasted by the owner, so check each item against the repo. Items marked UNCONFIRMED were delivered but the owner has not said they tested them.
 
 ## 1. Speed and security audit (done)
 - Phase 1: dashboard lathe-log effect now depends on counts, not on the `orders` array. `lib/useOrders.ts` debounces realtime reloads (800 ms, one reload per burst).
@@ -76,6 +76,18 @@ Problem: errors showed in a banner at the top of the page, so users had to scrol
 - **Migration 44 `wire_size_auto_off_machine`**: `shift_entries.wire_size` (view recreated). `inventory_takedowns.entry_id`. The app saves RAN lines through `shift_line_save(...)`, a wrapper that calls `shift_entry_save` (unchanged) then stores the wire size and `shift_auto_takedown`: when the header's previous RAN line was another size, an Off machine record for that size is saved (header, date, its wire size, last batta from its last Die Top). Edit recomputes; delete removes it. "Not running" still calls `shift_entry_save`. Extra batta is not asked (owner: stock holds it). Manual Off machine form stays.
 - **Migration 45 `header_size_from_shift_sheet`**: `header_machines.current_roller_id` = the size of the header's latest RAN shift line (`shift_header_size`, called from `shift_line_save` and `shift_entry_delete`; one-time sync run). Ordering a tool no longer changes it (`app/page.tsx`); a production run is still opened when the order's size differs from the header's active run.
 
+## 10. CNC To make cards, Roller search (22-23 Nov 2026, committed and pushed; not yet tried by the owner in use)
+- **CNC "To make"** (`app/cnc/page.tsx`): the open roller size card has a bold amber highlight (light-theme override in `app/globals.css`). Only one card is open at a time: tapping a size opens it and closes the previous one; tapping the open card closes it.
+- **Roller search** (`lib/rollerFile.tsx`, no SQL): a "🔎 Roller search" tab on the owner dashboard (last tab; factory buttons hidden on it) and a "🔎 Roller search" button on the toolroom page. Search by roller size or party; picking one opens its "roller file" for that size + party: rollers forged (shift sheet lines), header running it now, tools in stock in all factories, CNC queue and lathe, tool life, Off machine history, open requests, rollers per kg. Read-only; if a toolroom login cannot read the rollers-per-kg history, that part shows "not set" instead of the whole file failing.
+
+## 11. Next feature, planned only (23 Nov 2026): Forging plan vs actual
+The owner sent a screenshot of NIC's header-wise production plan (Nov 2026, REV.00): one row per order on a header (header, roller size, party such as NBC / TIMKEN / TEXSPIN, order qty, wire size, wire status), day columns 1-30 with planned quantity, header and daily totals. Proposed phases (not approved yet, nothing built):
+- **B1:** "📅 Forging plan" screen: upload the Excel file (paste from Excel as backup), preview with unmatched headers / sizes marked, Save plan. One plan per factory and month; a new revision replaces the current one and old ones are kept. A plan line is a row, not header + size (the same size can appear twice on one header).
+- **B2:** planned vs actual per day (actual = rollers forged on the shift sheet for that header, size and date), colour by met / close / behind, totals per header and factory, "Unplanned" for sizes forged that are not in the plan.
+- **B3:** show the plan line in Roller search; pre-fill wire size on the shift sheet from the plan.
+
+Questions waiting for the owner: are day numbers thousands of rollers; NIC only or PEW and BABA too; is order qty the whole order or this month only; are shaded days holidays (skip in the per-day average); OK to add a spreadsheet-reading library for Excel upload; who sees and who uploads; and the real `.xlsx` file is needed to build the import.
+
 ## How the pieces link
 - A dimension is decided in three places and only the first is editable by hand: the order (copied from `tooling_master` at order time) -> the CNC checklist and plant checklist on the delivery -> the stock line (`receipt_dim_key` from the plant's measurements).
 - Stock lines are keyed by `(factory, roller, tool, state, location, dim_key)`. Anything that writes `inventory_moves` must carry `dim_key`.
@@ -90,5 +102,6 @@ Problem: errors showed in a banner at the top of the page, so users had to scrol
 5. Update `HANDOFF.md` with this file's content once things are confirmed.
 6. Older notes still open from the first handoff: the `FactoryTag` colour class, unused dashboard helpers and `lib/dailyProduction.tsx`, and (decided 22 Nov: it now comes from the shift sheet, migration 45) `header_machines.current_roller_id`.
 7. Optional report extras: tool life per operator (the tool life CSVs are done, section 8).
-8. Done: sections 8 and 9 are committed and pushed.
+8. Done: sections 8, 9 and 10 are committed and pushed.
+10. Forging plan (section 11): waiting for the owner's answers and the Excel file.
 9. Optional: tidy how stock size labels display (hide the "—" parts) without changing the stored `dim_key`; turn the remaining yes/no `confirm()` pop-ups into on-screen buttons.
