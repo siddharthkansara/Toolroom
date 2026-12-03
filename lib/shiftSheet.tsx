@@ -31,8 +31,8 @@ const defaultShift = (): { date: string; shift: Shift } => {   // the shift most
   return m < 11 * 60 + 49 ? { date: istDay(-1), shift: 'NIGHT' } : m < 19 * 60 + 30 ? { date: istDay(), shift: 'DAY' } : { date: istDay(), shift: 'NIGHT' };
 };
 const at = (date: string, time: string, plusDays = 0) => Date.parse(`${date}T${time.slice(0, 8)}+05:30`) + plusDays * 86400000;
-const FALLBACK: ShiftSettings = { id: 1, day_start: '07:30:00', day_deadline: '19:30:00', night_start: '19:30:00', night_deadline: '11:49:00' };
-const win = (date: string, shift: Shift, s: ShiftSettings) => shift === 'DAY' ? { starts: at(date, s.day_start), deadline: at(date, s.day_deadline) } : { starts: at(date, s.night_start), deadline: at(date, s.night_deadline, 1) };
+const FALLBACK: ShiftSettings = { id: 1, day_start: '07:30:00', day_deadline: '23:59:59', night_start: '19:30:00', night_deadline: '23:59:59' };
+const win = (date: string, shift: Shift, s: ShiftSettings) => shift === 'DAY' ? { starts: at(date, s.day_start), deadline: at(date, s.day_deadline, 1) }   /* both shifts close at the deadline time on the NEXT day (migration 46) */ : { starts: at(date, s.night_start), deadline: at(date, s.night_deadline, 1) };
 const fmt = (ms: number | string) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 // A line can hold several rows for one tool (one per size): add them up for the count box, and keep the sizes as choices
