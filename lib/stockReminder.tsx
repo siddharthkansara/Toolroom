@@ -9,8 +9,8 @@ import { useVisibleInterval } from '@/lib/useVisibleInterval';
 const MORNING_REMINDER = true;     // false = no night-shift reminder
 const OFF_DAYS: number[] = [];     // days with no reminder, 0 = Sunday ... for example [0]
 
-// Banner for the Shift Sheet. Day shift: 6 pm until the 7:30 pm deadline (red after 7 pm).
-// Night shift: 7 am until the 11:49 am deadline next morning. Only for factories already using the sheet (an entry in the last 14 days).
+// Banner for the Shift Sheet. Day shift: from 6 pm until midnight, while today's day sheet is not complete.
+// Night shift: from 7 am until midnight, for last night's sheet. Both stay open until 11:59 pm the next day (migration 46). Only for factories already using the sheet (an entry in the last 14 days).
 export function StockReminder({ factory, onOpen }: { factory: string; onOpen: () => void }) {
   const [info, setInfo] = useState({ used: false, dayDone: true, nightDone: true }); const [, setTick] = useState(0);
   const load = useCallback(async () => {
@@ -37,13 +37,13 @@ export function StockReminder({ factory, onOpen }: { factory: string; onOpen: ()
   const now = new Date(Date.now() + 330 * 60000); const hr = now.getUTCHours() + now.getUTCMinutes() / 60;
   if (!info.used || OFF_DAYS.includes(now.getUTCDay())) return null;
   let kind = '';
-  if (hr >= 18 && hr < 19.5 && !info.dayDone) kind = hr >= 19 ? 'late' : 'evening';
-  else if (MORNING_REMINDER && hr >= 7 && hr < 11 + 49 / 60 && !info.nightDone) kind = 'morning';
+  if (hr >= 18 && !info.dayDone) kind = 'evening';
+  else if (MORNING_REMINDER && hr >= 7 && !info.nightDone) kind = 'morning';
   if (!kind) return null;
   return (<button onClick={onOpen} className={`w-full mb-4 rounded-2xl border-2 px-4 py-4 text-left flex items-center gap-3 ${kind === 'late' ? 'border-red-500 bg-red-600/30' : 'border-amber-400 bg-amber-400/20'}`}>
     <span className="text-3xl">📝</span>
     <span className="flex-1"><b className="block text-xl">{kind === 'morning' ? 'Fill in the night shift sheet' : 'Fill in the day shift sheet'}</b>
-      <span className="text-slate-300 text-sm">{kind === 'morning' ? 'Closes at 11:49 am.' : 'Closes at 7:30 pm.'} Enter each header, then tap “Mark sheet complete”.</span></span>
+      <span className="text-slate-300 text-sm">{kind === 'morning' ? 'Open until 11:59 pm today.' : 'Open until 11:59 pm tomorrow.'} Enter each header, then tap “Mark sheet complete”.</span></span>
     <span className="text-xl font-bold">Open ›</span></button>);
 }
 
