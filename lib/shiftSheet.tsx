@@ -21,7 +21,7 @@ const tn = (t: string) => TOOL_LABEL[t as ToolType] ?? t;
 const TOOLS: ToolType[] = ['DIE_TOP', 'BOTTOM', 'FACING_PUNCH', 'SHORT_PIN'];
 const NR_REASONS = ['Breakdown', 'No order / no wire', 'Power cut', 'Maintenance', 'Die change', 'Other'];
 type Shift = 'DAY' | 'NIGHT';
-const rpcData = <T,>(fn: string, args: object) => (supabase.rpc as unknown as (f: string, a: object) => Promise<{ data: T | null; error: { message: string } | null }>).call(supabase, fn, args);
+const rpcData = <T,>(fn: string, args: object) => (supabase.rpc as unknown as (f: string, a: object) => Promise<{ data: T | null; error: { message: string; hint?: string } | null }>).call(supabase, fn, args);
 
 // ---- IST dates and shift windows ----
 const ist = () => new Date(Date.now() + 330 * 60000);
@@ -55,6 +55,9 @@ const Choice = ({ opts, val, set, warn }: { opts: [string, string][]; val: strin
 const n2 = (v: number) => Math.round(v * 100) / 100;
 const dayBefore = (d: string) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
 const dShort = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' });
+// A save or delete refused because a later line no longer fits carries hint 'open:<date>:<shift>' (migration 49)
+const openHint = (h?: string): { date: string; shift: Shift } | null => { const m = /^open:(\d{4}-\d{2}-\d{2}):(DAY|NIGHT)$/.exec(h ?? ''); return m ? { date: m[1], shift: m[2] as Shift } : null; };
+const openLabel = (o: { date: string; shift: Shift }) => `Open the ${o.shift === 'DAY' ? 'day' : 'night'} shift of ${dShort(o.date)}`;
 
 // In-app guide for whoever fills the sheet: how Die Top and Bottom changes are entered and why
 function ToolGuide() {
@@ -187,8 +190,10 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
     if (data) setOp((data as unknown as HeaderOperator).id);
   };
     const { errs, fail, put, root, onFieldChange } = useFormErrors();
+  const [openAt, setOpenAt] = useState<{ date: string; shift: Shift } | null>(null);   // the later line to fix first
   const nFix = Object.keys(errs).filter(k => k !== 'form').length;
   const save = async () => {
+    setOpenAt(null);
     const E: Errs = {};   // every problem is collected, so all of them show at once, each next to its own box
     if (!chosen) E.roller = rtext.trim() && matches.length > 1 ? 'More than one size matches. Pick one from the list.' : rtext.trim() ? 'No roller size matches. Check it, or add it as a new size.' : 'Choose the roller size.';
     else if (!rate) E.roller = 'Rollers per kg is not set for this roller size. Ask the owner to set it.';
@@ -220,7 +225,7 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
     // shift_line_save = the normal save + the wire size + the automatic Off machine record when the header changed size (migration 44)
     const { data, error } = await rpcData<{ id: string; short: Record<string, number> }>('shift_line_save', { p_id: init.id ?? null, p_factory: factory, p_date: date, p_shift: shift, p_machine: machine.id, p_roller: chosen, p_operator: op, p_tools: tools, p_note: note, p_weight: kg, p_batch: batch.trim(), p_heat: heat.trim(), p_picks: picks, p_toolrows: TOOL_LIFE ? TRACKED.flatMap(tt => toolPayload(tt, effRows(tt))) : null, p_wire: wire.trim() || null });
     setBusy(false);
-        if (error) { fail({ form: `Could not save: ${error.message}` }); return; }
+        if (error) { fail({ form: `Could not save: ${error.message}` }); setOpenAt(openHint(error.hint)); return; }
     const short = Object.entries(data?.short ?? {});
     setMsg(short.length ? `Saved. Stock was short for ${short.map(([k, q]) => `${tn(k)} (${q})`).join(', ')}. Please check your stock.` : 'Saved.');
     window.dispatchEvent(new Event('stock-check')); onSaved();
@@ -332,6 +337,7 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
     <div className="rounded-xl border-2 border-slate-700 bg-slate-900 p-3 space-y-3">
       <div className="text-lg"><span className="text-slate-400">Check: </span><b>{summary}</b></div>
       <Err errs={errs} k="form"/>
+      {openAt && goShift && <button className={btn2} onClick={() => goShift(openAt.date, openAt.shift)}>{openLabel(openAt)}</button>}
       {nFix > 0 && <div className="text-red-400 font-bold">⚠ Not saved yet. Please fix the {nFix} {nFix === 1 ? 'box' : 'boxes'} marked in red above.</div>}
       <div className="flex gap-2 flex-wrap"><button className={btn} disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save entry'}</button><button className={btn2} onClick={onCancel}>Cancel</button></div></div>
   </div>);
@@ -345,7 +351,7 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
   const [entries, setEntries] = useState<ShiftEntry[]>([]); const [tools, setTools] = useState<Record<string, ShiftTool[]>>({}); const [toolUse, setToolUse] = useState<Record<string, UseRow[]>>({});
   const [sheet, setSheet] = useState<SheetRow | null>(null); const [settings, setSettings] = useState<ShiftSettings>(FALLBACK);
   const [defs, setDefs] = useState<Record<string, { roller?: string; operator?: string }>>({});
-    const [form, setForm] = useState<{ machine: string; init: Init } | null>(null); const [msg, setMsg] = useState(''); const [del, setDel] = useState(''); const [busy, setBusy] = useState(false); const [nr, setNr] = useState<string | null>(null); const [nrText, setNrText] = useState(''); const pe = useFormErrors();
+    const [form, setForm] = useState<{ machine: string; init: Init } | null>(null); const [msg, setMsg] = useState(''); const [del, setDel] = useState(''); const [delOpen, setDelOpen] = useState<{ date: string; shift: Shift } | null>(null); const [busy, setBusy] = useState(false); const [nr, setNr] = useState<string | null>(null); const [nrText, setNrText] = useState(''); const pe = useFormErrors();
   const loadOps = useCallback(async () => {
     const { data } = await supabase.from('header_operators').select('*').eq('factory_id', factory).order('name');
     setOps((data ?? []) as unknown as HeaderOperator[]);
@@ -380,7 +386,7 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
     }
     setToolUse(tu);
   }, [factory, date, shift]);
-   useEffect(() => { setForm(null); setDel(''); setMsg(''); setNr(null); load(); }, [load]);
+   useEffect(() => { setForm(null); setDel(''); setDelOpen(null); setMsg(''); setNr(null); load(); }, [load]);
   useEffect(() => { loadOps(); }, [loadOps]);
   useEffect(() => { if (!msg) return; const t = setTimeout(() => setMsg(''), 7000); return () => clearTimeout(t); }, [msg]);
 
@@ -401,8 +407,8 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
     setMsg(`${mname(m.id)} marked not running.`); window.dispatchEvent(new Event('stock-check')); after();
   };
   const remove = async (id: string) => {
-        pe.fail({}); setBusy(true); const { error } = await rpcData('shift_entry_delete', { p_id: id }); setBusy(false);
-    if (error) { pe.fail({ [`del:${id}`]: `Could not delete: ${error.message}` }); return; }
+        pe.fail({}); setDelOpen(null); setBusy(true); const { error } = await rpcData('shift_entry_delete', { p_id: id }); setBusy(false);
+    if (error) { pe.fail({ [`del:${id}`]: `Could not delete: ${error.message}` }); setDelOpen(openHint(error.hint)); return; }
     setMsg('Entry deleted. Any tools it used went back to stock.'); window.dispatchEvent(new Event('stock-check')); after();
   };
   const complete = async (yes: boolean) => {
@@ -453,6 +459,7 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
             {e.status === 'RAN' && <button className={btn2} disabled={busy} onClick={() => openForm(m, e)}>Edit</button>}
             {del === e.id ? <><button className={btnRed} disabled={busy} onClick={() => remove(e.id)}>Yes, delete</button><button className={btn2} onClick={() => setDel('')}>Keep</button></> : <button className={btn2} onClick={() => setDel(e.id)}>Delete</button>}</div>}
                       <Err errs={pe.errs} k={`del:${e.id}`}/>
+          {delOpen && pe.errs[`del:${e.id}`] && <button className={btn2} onClick={() => { setDate(delOpen.date); setShift(delOpen.shift); }}>{openLabel(delOpen)}</button>}
         </div>)}
                 {nr === m.id && <div className="rounded-xl bg-slate-800 p-3 space-y-3">
           <div className="text-lg font-bold">Why is {mname(m.id)} not running?</div>
