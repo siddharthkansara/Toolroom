@@ -19,7 +19,7 @@ const btn2 = 'min-h-12 px-5 rounded-xl border-2 border-slate-700 bg-slate-900 te
 const num = (v: string) => Math.round(+v.replace(/,/g, '') || 0);
 const tn = (t: string) => TOOL_LABEL[t as ToolType] ?? t;
 const TOOLS: ToolType[] = ['DIE_TOP', 'BOTTOM', 'FACING_PUNCH', 'SHORT_PIN'];
-const NR_REASONS = ['Breakdown', 'No order / no wire', 'Power cut', 'Maintenance', 'Die change', 'Other'];
+const NR_REASONS = ['Breakdown', 'No order', 'No wire', 'No operator', 'Maintenance', 'Size setting', 'Other'];
 type Shift = 'DAY' | 'NIGHT';
 const rpcData = <T,>(fn: string, args: object) => (supabase.rpc as unknown as (f: string, a: object) => Promise<{ data: T | null; error: { message: string; hint?: string } | null }>).call(supabase, fn, args);
 
