@@ -306,7 +306,7 @@ const periodLabel = per === 'y' ? `FY ${fy}-${String(fy + 1).slice(2)}` : per ==
     </header>
               {role !== 'owner' && tab !== 'sheet' && <StockReminder factory={factory} onOpen={() => setTab('sheet')} />}
     {role !== 'owner' && tab !== 'stock' && <RequestBanner factory={factory} onOpen={() => { setInvStart('req'); setTab('stock'); }} />}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-5">
+        <div className="tab-row grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-5">
       <button className={`${big} h-20 ${tab === 'new' ? mainOn : off}`} onClick={() => setTab('new')}>➕ New Order</button>
       <button className={`${big} h-20 ${tab === 'track' ? mainOn : off}`} onClick={() => setTab('track')}>📍 Where is my tool?</button>
       <button className={`${big} h-20 ${tab === 'all' ? mainOn : off}`} onClick={() => setTab('all')}>📋 All Orders</button>
