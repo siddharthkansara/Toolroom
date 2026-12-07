@@ -4,6 +4,10 @@ button{min-height:64px}
 @keyframes urgent{0%,100%{border-color:#ef4444}50%{border-color:#7f1d1d}}
 .urgent{animation:urgent 1.2s infinite}
 @media (prefers-reduced-motion:reduce){.urgent{animation:none}}
+/* Main tabs (top row of each page, marked tab-row). The tab you are in: thick amber border, a heavy bar along its bottom edge,
+   amber text; no fill, so it differs from the tinted choices inside a tab. */
+.tab-on{background-color:#0f172a;border-color:#fbbf24;border-width:3px;color:#fbbf24;box-shadow:inset 0 -7px 0 #fbbf24}
+html[data-theme="light"] .tab-on{background-color:#ffffff;border-color:#b4491f;color:#b4491f;box-shadow:inset 0 -7px 0 #b4491f}
 
 /* ---------- Light theme: remaps the dark palette when <html data-theme="light"> ---------- */
 /* ---------- Light theme (warm cream, Claude-style) ---------- */
