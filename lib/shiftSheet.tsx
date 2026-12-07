@@ -92,7 +92,7 @@ function ToolGuide() {
         <li>A die put back on later counts as a new die. Its earlier kg is not added.</li>
         <li>Header did not run: mark it <b>Not running</b>. The die stays on for the next shift.</li></ul>
       <div className={h}>Roller size changed during the shift</div>
-      <p>Enter <b>two lines</b>, one for each size. The second size starts again from 0 kg. The die left on from the first size is taken off with 0 kg when you save the second line.</p>
+      <p>Enter <b>two lines</b>, one for each size. The second size starts again from 0 kg. The die left on from the first size is taken off with 0 kg as still usable when you save the second line. The same happens when the next shift starts another size. Only a die marked <b>Worn out</b> at the end of a shift counts as worn out.</p>
       <p>The app also saves the <b>Off machine</b> record for the first size by itself: header, date, its wire size and the last batta running. Nobody has to fill the Off machine form for it.</p>
       <div className={h}>Wire size</div>
       <p>Each line has a <b>Wire size</b> box next to Batch no. and Heat no. It is filled in from the last line of the same size on the same header. Change it only when a new size starts or the wire changes. It goes into the Off machine record when the size comes off the header.</p>
@@ -165,9 +165,10 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
     setPlans(cur => { const n = { ...cur }; TRACKED.forEach(tt => { if (!n[tt]) n[tt] = blankPlan(onTools[tt]?.id ?? null); }); return n; }); }, [loadedOn, onTools]);
   const setPlan = (tt: string, patch: Partial<Plan>) => setPlans({ ...plans, [tt]: { ...(plans[tt] ?? blankPlan(null)), ...patch } });
   const setChange = (tt: string, i: number, patch: Partial<Change>) => { const p = plans[tt]; if (p) setPlan(tt, { changes: p.changes.map((c, j) => j === i ? { ...c, ...patch } : c) }); };
-  // The tool left on the machine is for another roller size: it must come off with 0 kg (the size changed on this header)
+  // The tool left on the machine is for another roller size: it must come off with 0 kg (the size changed on this header).
+  // It was still running when that size ended, so it counts as taken off, still usable; a worn-out one is no longer on the machine.
   const otherSize = (tt: string) => { const p = plans[tt]; const on = onTools[tt]; return !!(p?.prev && on && on.id === p.prev && chosen && on.roller_id !== chosen); };
-  const effPlan = (tt: string): Plan | null => { const p = plans[tt]; return !p ? null : otherSize(tt) ? { ...p, start: 'CHANGED' } : p; };
+  const effPlan = (tt: string): Plan | null => { const p = plans[tt]; return !p ? null : otherSize(tt) ? { ...p, start: 'CHANGED', startOld: 'REMOVED' } : p; };
   const effRows = (tt: string): TRow[] => { const p = effPlan(tt); return p && kg > 0 ? planRows(p, kg) : []; };
     const addSize = async () => {   // any roller size can be entered, even if no tools were ever ordered for it
     const name = newSize.trim().replace(/\s+/g, ' '); const party = newParty.trim().replace(/\s+/g, ' ');
@@ -290,10 +291,10 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
             <div className="space-y-2"><div className="font-bold">① Start of the shift</div>
               {p.prev ? <>
                 <div className="text-sky-400">{on && on.id === p.prev ? `Left running on this header: ${on.dim_key || 'size not recorded'} · ${on.kg} kg and ${on.rollers.toLocaleString('en-IN')} rollers so far` : `The ${tn(tt)} that was on this header`}</div>
-                {forced ? <div className="rounded-lg bg-amber-400/10 border border-amber-500 px-3 py-2 text-amber-300 font-semibold">It was for size {rolls.find(r => r.id === on?.roller_id)?.roller_size ?? 'another size'}. It is taken off now with 0 kg, and a new one goes on for this size.</div>
+                {forced ? <div className="rounded-lg bg-amber-400/10 border border-amber-500 px-3 py-2 text-amber-300 font-semibold">It was for size {rolls.find(r => r.id === on?.roller_id)?.roller_size ?? 'another size'}. It is taken off now with 0 kg as still usable (it goes back to stock), and a new one goes on for this size.</div>
                   : <Choice opts={[['KEPT', 'Kept using it'], ['CHANGED', 'Changed it before forging']]} val={p.start} set={v => setPlan(tt, { start: v as Plan['start'] })}/>}
                 {p.start === 'CHANGED' || forced ? <>
-                  <div><div className={lbl}>The old {tn(tt)} was</div><Choice opts={OFF_OPTS} val={p.startOld} set={v => setPlan(tt, { startOld: v as Off })} warn="WORN_OUT"/></div>
+                  {!forced && <div><div className={lbl}>The old {tn(tt)} was</div><Choice opts={OFF_OPTS} val={p.startOld} set={v => setPlan(tt, { startOld: v as Off })} warn="WORN_OUT"/></div>}
                   {sizePick(p.firstDim, v => setPlan(tt, { firstDim: v }), `new ${tn(tt)}`)}</> : null}
               </> : <><div className="font-semibold">No {tn(tt)} was running, so a new one was put on at the start.</div>{sizePick(p.firstDim, v => setPlan(tt, { firstDim: v }), `new ${tn(tt)}`)}</>}</div>
 
