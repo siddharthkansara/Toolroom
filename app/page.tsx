@@ -297,7 +297,7 @@ const periodLabel = per === 'y' ? `FY ${fy}-${String(fy + 1).slice(2)}` : per ==
           <div className="flex gap-2"><button onClick={confirmReceived} disabled={!chkOk} className="flex-1 rounded-lg bg-green-600 disabled:bg-slate-700 disabled:text-slate-400 font-bold">✔ Confirm received</button>
             <button onClick={() => { setRecv(null); fe.fail({}); }} className="px-4 rounded-lg bg-slate-700">Cancel</button></div></div>
       : <button onClick={() => startReceive(d)} className="mt-2 w-full rounded-lg bg-green-600 font-bold">✔ Received in plant</button>)}</div>); };
-  return (<div ref={fe.root} onChange={fe.onFieldChange} className="p-4 max-w-7xl mx-auto">
+  return (<div ref={fe.root} onChange={fe.onFieldChange} className="p-4 max-w-7xl 2xl:max-w-[1800px] mx-auto">
     <header className="flex items-center justify-between mb-4">
       <div className="flex items-center gap-2 flex-wrap"><h1 className="text-xl text-slate-400">Toolroom ·</h1>
         {role === 'owner' ? FACTORIES.map(f => <button key={f} onClick={() => { setOfac(f); setMid(null); setRid(null); setQ(''); setForm(false); reset(); }} className={`px-5 min-h-12 rounded-xl border-2 text-lg font-bold ${factory === f ? on : off}`}>{f}</button>)

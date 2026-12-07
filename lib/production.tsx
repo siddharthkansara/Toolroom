@@ -17,7 +17,7 @@ const P = ({ v }: { v: number | null }) => v == null ? <span className="text-sla
 const dayLabel = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 const spanDays = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86400000);
 const nat = (a: string, b: string) => mname(a).localeCompare(mname(b), undefined, { numeric: true });
-const th = 'px-3 py-2 whitespace-nowrap'; const td = 'px-3 py-2 whitespace-nowrap';
+const th = 'px-2 py-2 whitespace-nowrap'; const td = 'px-2 py-2 whitespace-nowrap';
 const sel = 'h-14 rounded-xl bg-slate-900 border-2 border-slate-700 px-3 text-xl w-full';
 
 function useHeads(factory: string) {
@@ -73,7 +73,7 @@ export function ProductionTable({ factory, from, to }: { factory: string; from: 
           const cap = capOf.get(x.machine_id) ?? null; sR += x.rollers; sW += x.weight_kg ?? 0; if (cap) sRc += x.rollers;
           rows.push(<tr key={`${d}${sh}${i}`} className="border-t border-slate-800"><td className={td}>{dayLabel(d)}</td><td className={td}>{sh === 'DAY' ? '☀ Day' : '🌙 Night'}</td><td className={td + ' font-bold'}>{mname(x.machine_id)}</td>
             <td className={td}>{x.status === 'NOT_RUNNING' ? <span className="text-slate-400">Not running</span> : x.operator_name ?? '—'}</td><td className={td}>{x.party_name ?? '—'}</td><td className={td + ' font-bold'}>{x.roller_size ?? '—'}</td><td className={td}>{x.batch_no ?? '—'}</td><td className={td}>{x.heat_no ?? '—'}</td>
-                        <td className={td}>{n0(x.rollers)}</td><td className={td}>{kg(x.weight_kg)}</td><td className={td}>{x.rollers_per_kg != null ? Number(x.rollers_per_kg).toLocaleString('en-IN', { maximumFractionDigits: 4 }) : '—'}</td><td className={td}><P v={cap ? pct(x.rollers, cap / 2) : null}/></td><td className="px-3 py-2 text-slate-300 min-w-[12rem]">{x.note ?? ''}</td></tr>);
+                        <td className={td}>{n0(x.rollers)}</td><td className={td}>{kg(x.weight_kg)}</td><td className={td}>{x.rollers_per_kg != null ? Number(x.rollers_per_kg).toLocaleString('en-IN', { maximumFractionDigits: 4 }) : '—'}</td><td className={td}><P v={cap ? pct(x.rollers, cap / 2) : null}/></td><td className="px-2 py-2 text-slate-300 min-w-[12rem]">{x.note ?? ''}</td></tr>);
         });
                rows.push(<tr key={`${d}${sh}s`} className={`border-t border-slate-700 ${sub}`}><td className={td} colSpan={8}>{sh === 'DAY' ? '☀ Day shift total' : '🌙 Night shift total'} · {dayLabel(d)}</td><td className={td}>{n0(sR)}</td><td className={td}>{kg(sW)}</td><td className={td}></td><td className={td}>{filt ? <span className="text-slate-500">—</span> : <P v={pct(sRc, sc)}/>}</td><td className={td}></td></tr>);
         dR += sR; dW += sW; dRc += sRc; dS++;
@@ -105,7 +105,7 @@ export function ProductionTable({ factory, from, to }: { factory: string; from: 
       <label className="block"><span className="block text-sm font-semibold text-slate-300 mb-1">Header (HD)</span><select className={sel} value={fHd} onChange={e => setFHd(e.target.value)}><option value="">All headers</option>{opts.hd.map(o => <option key={o} value={o}>{mname(o)}</option>)}</select></label>
       {filt && <button className="min-h-14 rounded-xl border-2 border-slate-700 bg-slate-900 text-lg font-bold" onClick={() => { setFOp(''); setFSize(''); setFHd(''); }}>Clear filters</button>}</div>}
     {mode === 'lines' && filt && <p className="text-sm text-amber-300">Filtered view: totals cover only the lines shown. Utilisation is shown on each line, not on the totals.</p>}
-    <div className="overflow-x-auto rounded-xl border border-slate-800"><table className="w-full text-left" style={{ minWidth: mode === 'lines' ? 1500 : 600 }}>
+    <div className="overflow-x-auto rounded-xl border border-slate-800"><table className="w-full text-left" style={{ minWidth: mode === 'lines' ? 1100 : 600 }}>
                  <thead className="bg-slate-800 text-slate-300 text-sm"><tr>{(mode === 'lines' ? ['Date', 'Shift', 'Header', 'Operator', 'Party', 'Roller size', 'Batch no.', 'Heat no.', 'Rollers', 'Weight (kg)', 'Rollers / kg', 'Utilisation', 'Remarks'] : ['Date', 'Day shift', 'Night shift', 'Day total rollers', 'Weight (kg)', 'Day utilisation']).map(h => <th key={h} className={th}>{h}</th>)}</tr></thead>
       <tbody>{rows}
                 {!rows.length && !busy && <tr><td colSpan={13} className="px-3 py-6 text-center text-slate-500">No shift sheet data in this period.</td></tr>}
