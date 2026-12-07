@@ -170,7 +170,7 @@ function Cnc() {
       </div>; })()}
     <Err errs={fe.errs} k="info:log" tone="info"/>
     <div className="grid grid-cols-3 gap-2">{([['queue', `To make (${waiting.length + (running ? 1 : 0)})`], ['ready', `Ready · at my place (${deliveries.filter(d => d.status === 'READY').length})`], ['history', 'History']] as const).map(([t, l]) =>
-      <button key={t} onClick={() => setTab(t)} className={`h-16 rounded-xl border-2 text-lg font-bold ${tab === t ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>{l}</button>)}</div>
+      <button key={t} onClick={() => setTab(t)} className={`h-16 rounded-xl border-2 text-lg font-bold ${tab === t ? 'tab-on' : 'border-slate-700 bg-slate-900'}`}>{l}</button>)}</div>
     <div className="flex gap-2 flex-wrap">{[null, ...FACTORIES].map(f => <button key={f ?? 'all'} onClick={() => setFsel(f)} className={`px-5 min-h-12 rounded-xl border-2 text-lg font-bold ${fsel === f ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>{f ?? 'All factories'}</button>)}</div>
 
     {tab === 'queue' && <>

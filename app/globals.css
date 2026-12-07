@@ -4,6 +4,9 @@ button{min-height:64px}
 @keyframes urgent{0%,100%{border-color:#ef4444}50%{border-color:#7f1d1d}}
 .urgent{animation:urgent 1.2s infinite}
 @media (prefers-reduced-motion:reduce){.urgent{animation:none}}
+/* Main tab you are in (top row of each page): solid fill, so it stands apart from the outlined choices inside the tab */
+.tab-on{background-color:#fbbf24;border-color:#fbbf24;color:#0f172a;box-shadow:0 3px 0 #b45309}
+html[data-theme="light"] .tab-on{background-color:#b4491f;border-color:#b4491f;color:#ffffff;box-shadow:0 3px 0 #7c2d12}
 
 /* ---------- Light theme: remaps the dark palette when <html data-theme="light"> ---------- */
 /* ---------- Light theme (warm cream, Claude-style) ---------- */

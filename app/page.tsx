@@ -36,6 +36,7 @@ const num = (s?: string) => (s ? parseFloat(s) : null);
 const actKey = (ids: string[]) => (ids.length > 1 ? 'act:group' : `act:${ids[0]}`);   // where a Delete / Close / Make Urgent error is shown
 const big = 'rounded-2xl border-2 text-2xl font-bold p-4 transition-colors';
 const on = 'border-amber-400 bg-amber-400/20', off = 'border-slate-700 bg-slate-900';
+const mainOn = 'tab-on';   /* main tabs: solid fill, so they stand apart from choices inside a tab (app/globals.css) */
 const inp = 'h-14 rounded-xl bg-slate-900 border-2 border-slate-700 px-3 text-xl w-full';
 const Lbl = ({ t, children }: { t: string; children: React.ReactNode }) => (<label className="block"><span className="block text-sm font-semibold text-slate-300 mb-1">{t}</span>{children}</label>);
 const tname = (o: OrderFull) => (o.tooling ? `${TOOL_LABEL[o.tooling.tool_type]} ${o.batta_code ?? ''}` : o.custom_tool_name || 'Other tool');
@@ -306,13 +307,13 @@ const periodLabel = per === 'y' ? `FY ${fy}-${String(fy + 1).slice(2)}` : per ==
               {role !== 'owner' && tab !== 'sheet' && <StockReminder factory={factory} onOpen={() => setTab('sheet')} />}
     {role !== 'owner' && tab !== 'stock' && <RequestBanner factory={factory} onOpen={() => { setInvStart('req'); setTab('stock'); }} />}
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-5">
-      <button className={`${big} h-20 ${tab === 'new' ? on : off}`} onClick={() => setTab('new')}>➕ New Order</button>
-      <button className={`${big} h-20 ${tab === 'track' ? on : off}`} onClick={() => setTab('track')}>📍 Where is my tool?</button>
-      <button className={`${big} h-20 ${tab === 'all' ? on : off}`} onClick={() => setTab('all')}>📋 All Orders</button>
-      <button className={`${big} h-20 ${tab === 'stock' ? on : off}`} onClick={() => { setInvStart('stock'); setTab('stock'); }}>📦 Inventory</button>
-            <button className={`${big} h-20 ${tab === 'sheet' ? on : off}`} onClick={() => setTab('sheet')}>📝 Shift Sheet</button>
-                  <button className={`${big} h-20 ${tab === 'plan' ? on : off}`} onClick={() => setTab('plan')}>🧮 Tool Plan</button>
-      <button className={`${big} h-20 ${tab === 'roller' ? on : off}`} onClick={() => setTab('roller')}>🔎 Roller search</button>
+      <button className={`${big} h-20 ${tab === 'new' ? mainOn : off}`} onClick={() => setTab('new')}>➕ New Order</button>
+      <button className={`${big} h-20 ${tab === 'track' ? mainOn : off}`} onClick={() => setTab('track')}>📍 Where is my tool?</button>
+      <button className={`${big} h-20 ${tab === 'all' ? mainOn : off}`} onClick={() => setTab('all')}>📋 All Orders</button>
+      <button className={`${big} h-20 ${tab === 'stock' ? mainOn : off}`} onClick={() => { setInvStart('stock'); setTab('stock'); }}>📦 Inventory</button>
+            <button className={`${big} h-20 ${tab === 'sheet' ? mainOn : off}`} onClick={() => setTab('sheet')}>📝 Shift Sheet</button>
+                  <button className={`${big} h-20 ${tab === 'plan' ? mainOn : off}`} onClick={() => setTab('plan')}>🧮 Tool Plan</button>
+      <button className={`${big} h-20 ${tab === 'roller' ? mainOn : off}`} onClick={() => setTab('roller')}>🔎 Roller search</button>
     </div>
 
     {tab === 'new' ? (<div className="grid lg:grid-cols-3 gap-6"><div className="lg:col-span-2 space-y-6">

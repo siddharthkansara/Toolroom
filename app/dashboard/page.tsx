@@ -134,7 +134,7 @@ function Dashboard() {
       const [view, setView] = useState<'today' | 'production' | 'lathe' | 'shifts' | 'plan' | 'roller'>('today'); const hide = (...v: string[]) => (v.includes(view) ? '' : 'hidden');
   return (<div className="p-6 max-w-7xl 2xl:max-w-[1536px] mx-auto space-y-8">
         <div className="flex gap-2 flex-wrap">{([['today', 'Today'], ['production', 'Production'], ['lathe', 'Lathe'], ['shifts', 'Shifts'], ['plan', 'Plan & Reports'], ['roller', '🔎 Roller search']] as const).map(([v, l]) =>
-      <button key={v} onClick={() => setView(v)} className={`px-6 min-h-14 rounded-xl border-2 text-lg font-bold ${view === v ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>{l}</button>)}</div>
+      <button key={v} onClick={() => setView(v)} className={`px-6 min-h-14 rounded-xl border-2 text-lg font-bold ${view === v ? 'tab-on' : 'border-slate-700 bg-slate-900'}`}>{l}</button>)}</div>
        {view !== 'roller' && <div className="flex gap-2 flex-wrap items-center">{[null, ...FACTORIES].map(f => <button key={f ?? 'all'} onClick={() => setFsel(f)} className={chip(fsel === f)}>{f ?? 'All factories'}</button>)}</div>}
     {view === 'roller' && <RollerSearch fsel={null}/>}
     {(view === 'production' || view === 'lathe' || view === 'shifts') && <div>
