@@ -35,6 +35,7 @@ html[data-theme="light"] .text-slate-600{color:#9a988f}
 html[data-theme="light"] .text-amber-300,html[data-theme="light"] .text-amber-400{color:#b4491f}
 html[data-theme="light"] .text-green-400{color:#15803d}
 html[data-theme="light"] .text-sky-400{color:#0369a1}
+html[data-theme="light"] .bg-sky-600{background-color:#0369a1}
 html[data-theme="light"] .text-red-400{color:#c2362b}
 /* selected tiles: soft warm fills */
 html[data-theme="light"] .bg-amber-400\/20,html[data-theme="light"] .bg-amber-400\/10{background-color:#fbe8d9}
