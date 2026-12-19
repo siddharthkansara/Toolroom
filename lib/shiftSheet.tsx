@@ -2,7 +2,7 @@
 import { TOOL_LIFE, TRACKED, OUTCOME_LABEL, rowsFromUse, problem, toolPayload, blankPlan, planFromRows, planRows, planProblem, segments, type Plan, type Change, type Off, type Outcome, type TRow, type OnTool, type UseRow } from '@/lib/toolLife';
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { rollerLabel, sizeParty, mname } from '@/lib/factories';
+import { rollerLabel, sizeParty, mname, shiftOff } from '@/lib/factories';
 import { ProductionTable, UtilGrid } from '@/lib/production';
 import { RollerRates } from '@/lib/rollerRates';
 import { ToolsUsed } from '@/lib/toolsUsed';
@@ -28,7 +28,9 @@ const ist = () => new Date(Date.now() + 330 * 60000);
 const istDay = (offset = 0) => new Date(+ist() + offset * 86400000).toISOString().slice(0, 10);
 const defaultShift = (): { date: string; shift: Shift } => {   // the shift most likely being entered right now
   const n = ist(); const m = n.getUTCHours() * 60 + n.getUTCMinutes();
-  return m < 11 * 60 + 49 ? { date: istDay(-1), shift: 'NIGHT' } : m < 19 * 60 + 30 ? { date: istDay(), shift: 'DAY' } : { date: istDay(), shift: 'NIGHT' };
+  const d: { date: string; shift: Shift } = m < 11 * 60 + 49 ? { date: istDay(-1), shift: 'NIGHT' } : m < 19 * 60 + 30 ? { date: istDay(), shift: 'DAY' } : { date: istDay(), shift: 'NIGHT' };
+  if (!shiftOff(d.date)) return d;
+  return d.date === istDay() ? { date: dayBefore(d.date), shift: 'NIGHT' } : { date: istDay(), shift: 'DAY' };   // Sunday is off: on Sunday open Saturday night, on Monday morning open Monday day
 };
 const at = (date: string, time: string, plusDays = 0) => Date.parse(`${date}T${time.slice(0, 8)}+05:30`) + plusDays * 86400000;
 const FALLBACK: ShiftSettings = { id: 1, day_start: '07:30:00', day_deadline: '23:59:59', night_start: '19:30:00', night_deadline: '23:59:59' };
@@ -114,7 +116,8 @@ function EntryForm({ factory, date, shift, machine, rolls, ops, init, onSaved, o
   // New line, first of this header in this shift: warn when the shift before has nothing for this header (the tool left running would be wrong)
   const [prevGap, setPrevGap] = useState<{ date: string; shift: Shift; label: string } | null>(null);
   useEffect(() => { if (!TOOL_LIFE || init.id) return;
-    const pd = shift === 'DAY' ? dayBefore(date) : date; const ps: Shift = shift === 'DAY' ? 'NIGHT' : 'DAY';
+    let pd = shift === 'DAY' ? dayBefore(date) : date; let ps: Shift = shift === 'DAY' ? 'NIGHT' : 'DAY';
+    while (shiftOff(pd)) { pd = dayBefore(pd); ps = 'NIGHT'; }   // skip days off: Monday day follows Saturday night
     const q = () => supabase.from('shift_entries_live').select('id', { count: 'exact', head: true }).eq('factory_id', factory).eq('machine_id', machine.id);
     Promise.all([q().eq('work_date', pd).eq('shift', ps), q().eq('work_date', date).eq('shift', shift), q().lte('work_date', pd)]).then(([prev, here, ever]) => {
       setPrevGap(!prev.count && !here.count && ever.count ? { date: pd, shift: ps, label: `${ps === 'DAY' ? 'day' : 'night'} shift of ${dShort(pd)}` } : null); });
@@ -428,10 +431,12 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
       <label className="block"><span className={lbl}>Date the shift started</span><input type="date" className={inp} value={date} onChange={e => e.target.value && setDate(e.target.value)}/></label>
       <button onClick={() => setShift('DAY')} className={`min-h-14 rounded-xl border-2 text-lg font-bold ${shift === 'DAY' ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>☀ Day · 7:30 am – 7:30 pm</button>
       <button onClick={() => setShift('NIGHT')} className={`min-h-14 rounded-xl border-2 text-lg font-bold ${shift === 'NIGHT' ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>🌙 Night · 7:30 pm – 7:30 am</button></div>
-    <p className={`text-sm font-semibold ${notStarted || (!open && !isOwner) ? 'text-red-400' : 'text-slate-400'}`}>
-      {notStarted ? 'This shift has not started yet.' : open ? `Entries open until ${fmt(w.deadline)}.` : isOwner ? `Entry window closed ${fmt(w.deadline)}. You can still edit as owner.` : `🔒 Locked. Entry closed ${fmt(w.deadline)}. Ask the owner to correct it.`}</p>
+    {!shiftOff(date) && <p className={`text-sm font-semibold ${notStarted || (!open && !isOwner) ? 'text-red-400' : 'text-slate-400'}`}>
+      {notStarted ? 'This shift has not started yet.' : open ? `Entries open until ${fmt(w.deadline)}.` : isOwner ? `Entry window closed ${fmt(w.deadline)}. You can still edit as owner.` : `🔒 Locked. Entry closed ${fmt(w.deadline)}. Ask the owner to correct it.`}</p>}
     <Toast msg={msg} tone={msg.includes('Stock was short') ? 'warn' : undefined}/>
 
+    {shiftOff(date) ? <div className="rounded-xl bg-slate-900 border-2 border-amber-400 p-6 space-y-2"><div className="text-2xl font-bold text-amber-300">Sunday is off</div>
+      <p className="text-lg text-slate-300">There is no shift sheet for Sundays, day or night. Pick another date above.</p></div> : <>
     <div className="rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-3">
       <div className="flex flex-wrap gap-x-8 gap-y-1 text-xl"><span><b className="text-3xl text-amber-300">{total.toLocaleString('en-IN')}</b> rollers this shift</span><span className="text-slate-300">{done} of {machines.length} headers done</span></div>
       {sheet?.completed_at
@@ -468,7 +473,7 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
           <div className="flex gap-2 flex-wrap"><button className={btn} disabled={busy} onClick={() => notRunning(m, nrText)}>Save</button><button className={btn2} onClick={() => setNr(null)}>Cancel</button></div></div>}
         {showForm && form && <EntryForm key={form.init.id ?? 'new'} factory={factory} date={date} shift={shift} machine={m} rolls={rolls} ops={ops} init={form.init} onSaved={after} onCancel={() => setForm(null)} setMsg={setMsg} goShift={(d, sh) => { setDate(d); setShift(sh); }} reloadOps={loadOps} reloadRolls={loadRolls}/>}
       </div>); })}
-      {!machines.length && <p className="text-slate-500 text-center py-6">No header machines found for {factory}.</p>}</div>
+      {!machines.length && <p className="text-slate-500 text-center py-6">No header machines found for {factory}.</p>}</div></>}
   </div>);
 }
 

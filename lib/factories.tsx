@@ -15,3 +15,8 @@ export const machineId = (f: string, code: string) => `${f}:${code.trim().toUppe
 export const rollerLabel = (f: string, size: string) => `${f} - ${size}`;
 // The same roller size can exist for several parties (migration 42), so a size is shown with its party: "8x12 · ABC Bearings"
 export const sizeParty = (r?: { roller_size: string; party_name: string | null } | null) => !r ? '—' : r.party_name ? `${r.roller_size} · ${r.party_name}` : r.roller_size;
+
+// Shift sheet days off (temporary): 0 = Sunday. A shift whose date falls on one of these cannot be entered and is
+// not expected anywhere (reminders, "previous shift" check). The database blocks it too (migration 50); keep both in step.
+export const SHIFT_OFF_DAYS: number[] = [0];
+export const shiftOff = (d: string) => SHIFT_OFF_DAYS.includes(new Date(d + 'T00:00:00Z').getUTCDay());

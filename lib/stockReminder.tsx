@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { istDate, needsAction } from '@/lib/inventory';
 import { TOOL_LABEL, stockToolName, type InventoryRequest, type ToolType } from '@/types/database';
-import { FACTORIES, FCHIP } from '@/lib/factories';
+import { FACTORIES, FCHIP, shiftOff } from '@/lib/factories';
 import { useVisibleInterval } from '@/lib/useVisibleInterval';
 
 const MORNING_REMINDER = true;     // false = no night-shift reminder
@@ -21,7 +21,7 @@ export function StockReminder({ factory, onOpen }: { factory: string; onOpen: ()
       supabase.from('shift_entries').select('id').eq('factory_id', factory).gte('created_at', since).limit(1),
       supabase.from('shift_sheets').select('work_date, shift').eq('factory_id', factory).in('work_date', [today, yest]).not('completed_at', 'is', null)]);
     const rows = (s.data ?? []) as unknown as { work_date: string; shift: string }[];
-    setInfo({ used: !!(u.data && u.data.length), dayDone: rows.some(x => x.work_date === today && x.shift === 'DAY'), nightDone: rows.some(x => x.work_date === yest && x.shift === 'NIGHT') });
+    setInfo({ used: !!(u.data && u.data.length), dayDone: shiftOff(today) || rows.some(x => x.work_date === today && x.shift === 'DAY'), nightDone: shiftOff(yest) || rows.some(x => x.work_date === yest && x.shift === 'NIGHT') });   /* no reminder for a Sunday shift */
   }, [factory]);
   /* useEffect(() => {
     load(); const t = setInterval(() => { load(); setTick(n => n + 1); }, 60000); const h = () => load();
