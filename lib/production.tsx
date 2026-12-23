@@ -54,13 +54,14 @@ export function ProductionTable({ factory, from, to }: { factory: string; from: 
   const heads = useHeads(factory); const capOf = new Map(heads.map(h => [h.id, h.daily_capacity]));
   const sc = heads.reduce((a, h) => a + (h.daily_capacity ?? 0), 0) / 2;       // capacity of all headers for one shift
   const L = useRpc<Line>('report_lines', factory, from, to, mode === 'lines'); const D = useRpc<DayRow>('report_util_days', factory, from, to, mode === 'days');
+  const LL = L.data.filter(x => !shiftOff(x.work_date)), DD = D.data.filter(x => !shiftOff(x.work_date));   // Sundays (days off) are not counted
   const busy = mode === 'lines' ? L.busy : D.busy; const err = mode === 'lines' ? L.err : D.err;
     const [fOp, setFOp] = useState(''); const [fSize, setFSize] = useState(''); const [fHd, setFHd] = useState('');
   useEffect(() => { setFOp(''); setFSize(''); setFHd(''); }, [factory, from, to]);
   const uniq = (v: (string | null)[]) => Array.from(new Set(v.filter((x): x is string => !!x)));
-  const opts = { op: uniq(L.data.map(x => x.operator_name)).sort(), size: uniq(L.data.map(x => x.roller_size)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), hd: uniq(L.data.map(x => x.machine_id)).sort(nat) };
+  const opts = { op: uniq(LL.map(x => x.operator_name)).sort(), size: uniq(LL.map(x => x.roller_size)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), hd: uniq(LL.map(x => x.machine_id)).sort(nat) };
   const filt = !!(fOp || fSize || fHd);
-  const LD = L.data.filter(x => (!fOp || x.operator_name === fOp) && (!fSize || x.roller_size === fSize) && (!fHd || x.machine_id === fHd));
+  const LD = LL.filter(x => (!fOp || x.operator_name === fOp) && (!fSize || x.roller_size === fSize) && (!fHd || x.machine_id === fHd));
   const sub = 'bg-slate-800 font-bold', tot = 'bg-amber-400/20 font-extrabold';
     const rows: ReactElement[] = []; let tR = 0, tW = 0, tRc = 0, tS = 0;
 
@@ -83,8 +84,8 @@ export function ProductionTable({ factory, from, to }: { factory: string; from: 
       tR += dR; tW += dW; tRc += dRc; tS += dS;
     });
   } else {
-    Array.from(new Set(D.data.map(x => x.work_date))).sort().forEach(d => {
-      const a = D.data.find(x => x.work_date === d && x.shift === 'DAY'), b = D.data.find(x => x.work_date === d && x.shift === 'NIGHT');
+    Array.from(new Set(DD.map(x => x.work_date))).sort().forEach(d => {
+      const a = DD.find(x => x.work_date === d && x.shift === 'DAY'), b = DD.find(x => x.work_date === d && x.shift === 'NIGHT');
       const r = (a?.rollers ?? 0) + (b?.rollers ?? 0), w = Number(a?.weight_kg ?? 0) + Number(b?.weight_kg ?? 0), rc = (a?.rollers_cap ?? 0) + (b?.rollers_cap ?? 0), cp = (a?.capacity ?? 0) + (b?.capacity ?? 0);
       const c = (x?: DayRow) => x ? <span>{n0(x.rollers)} · <P v={pct(x.rollers_cap, x.capacity)}/></span> : <span className="text-slate-500">—</span>;
       rows.push(<tr key={d} className="border-t border-slate-800"><td className={td + ' font-bold'}>{dayLabel(d)}</td><td className={td}>{c(a)}</td><td className={td}>{c(b)}</td><td className={td + ' font-extrabold text-amber-300'}>{n0(r)}</td><td className={td}>{kg(w)}</td><td className={td}><P v={pct(rc, cp)}/></td></tr>);
@@ -125,6 +126,10 @@ export function UtilGrid({ factory, from, to }: { factory: string; from: string;
   const long = spanDays(from, to) > 62; const [view, setView] = useState<'ALL' | 'DAY' | 'NIGHT'>('ALL');
   const [skip0, setSkip0] = useState(false); const [openH, setOpenH] = useState('');
   const heads = useHeads(factory).filter(h => h.daily_capacity).sort((a, b) => nat(a.id, b.id)); const L = useRpc<Line>('report_lines', factory, from, to, !long);
+  // the period before: last calendar month when a whole month is shown, otherwise the same number of days just before
+  const isMonth = from.endsWith('-01') && to === new Date(Date.UTC(+from.slice(0, 4), +from.slice(5, 7), 1)).toISOString().slice(0, 10);
+  const pFrom = isMonth ? new Date(Date.UTC(+from.slice(0, 4), +from.slice(5, 7) - 2, 1)).toISOString().slice(0, 10) : new Date(Date.parse(from) - spanDays(from, to) * 86400000).toISOString().slice(0, 10);
+  const LP = useRpc<Line>('report_lines', factory, pFrom, from, !long);
   if (long) return <p className="text-slate-400">The grid shows one month at a time. Pick a single month.</p>;
   const data = L.data.filter(x => !shiftOff(x.work_date));   // Sundays (days off) are not counted anywhere on this tab
   const dates = Array.from(new Set(data.map(x => x.work_date))).sort();
@@ -152,7 +157,7 @@ export function UtilGrid({ factory, from, to }: { factory: string; from: string;
         <div className="grid grid-cols-3 gap-2">{([['ALL', 'Whole day'], ['DAY', '☀ Day shift'], ['NIGHT', '🌙 Night shift']] as const).map(([v, l]) => <button key={v} onClick={() => setView(v)} className={choice(view === v)}>{l}</button>)}</div></div>
       <div><span className="block text-sm font-semibold text-slate-300 mb-1">0% (not running) in averages</span>
         <div className="grid grid-cols-2 gap-2"><button onClick={() => setSkip0(false)} className={choice(!skip0)}>Count 0%</button><button onClick={() => setSkip0(true)} className={choice(skip0)}>Leave out 0%</button></div></div></div>
-    {dates.length > 0 && heads.length > 0 && <GoingOn factory={factory} when={view === 'ALL' ? '' : view === 'DAY' ? ' (day shifts)' : ' (night shifts)'} a={analyse(data.filter(x => inView(x.shift)), heads)}/>}
+    {dates.length > 0 && heads.length > 0 && <GoingOn factory={factory} when={view === 'ALL' ? '' : view === 'DAY' ? ' (day shifts)' : ' (night shifts)'} a={analyse(data.filter(x => inView(x.shift)), heads)} prev={LP.busy || LP.err ? null : analyse(LP.data.filter(x => !shiftOff(x.work_date) && inView(x.shift)), heads)} partial={new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10) < to} both={view === 'ALL'} before={isMonth ? 'last month' : `the ${spanDays(from, to)} days before`}/>}
     {!heads.length && <p className="text-sm text-amber-300">No header capacities are set yet (owner: Dashboard → Shift sheet reports → Headers).</p>}
     {L.err && <p className="text-red-400 font-semibold">Could not load: {L.err}</p>}
     {L.busy && <p className="text-slate-400">Loading…</p>}

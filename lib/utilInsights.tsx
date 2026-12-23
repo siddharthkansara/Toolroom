@@ -6,7 +6,8 @@ import { mname } from '@/lib/factories';
 // Lost rollers: a stopped shift loses what that header makes on its normal running shift this month (its own average);
 // an up-and-down header loses the gap between its normal running shifts and its best BEST days.
 
-export const GAP = 10, SLOW = 75, SPREAD = 15, SPLIT = 10, BEST = 21;   // stops gap, slow when running, up and down, operator / size difference (points or %)
+export const GAP = 10, SLOW = 75, SPREAD = 15, SPLIT = 10, BEST = 21;
+export const MOVE = 5, DN = 10, DN_MIN = 3;   // vs last month: change worth mentioning; day vs night: gap worth mentioning, running shifts needed on each side   // stops gap, slow when running, up and down, operator / size difference (points or %)
 export type ULine = { work_date: string; shift: 'DAY' | 'NIGHT'; machine_id: string; status: string; operator_name: string | null; roller_size: string | null; rollers: number; note: string | null };
 export type UHead = { id: string; daily_capacity: number | null };
 
@@ -19,14 +20,15 @@ const dayLabel = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en
 const names = (s: Set<string>) => Array.from(s).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(mname).join(', ');
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-type Group = { text: string; shifts: number; heads: Set<string>; lost: number };
+type Group = { key: string; text: string; shifts: number; heads: Set<string>; lost: number };
+type Side = { u: number | null; n: number; stops: number };   // one shift (day or night) of a header: % on running shifts, running shifts, stops
 type Gap = { name: string; u: number; n: number };
-type HeadStory = { id: string; real: number | null; run: number | null; b21: number | null; normal: number | null; stopShifts: number; stopLost: number; reasons: [string, number][]; swingLost: number; ops: Gap[]; sizes: Gap[]; opLost: number; runDays: { d: string; p: number }[] };
+type HeadStory = { id: string; real: number | null; run: number | null; b21: number | null; normal: number | null; stopShifts: number; stopLost: number; reasons: [string, number][]; swingLost: number; ops: Gap[]; sizes: Gap[]; opLost: number; runDays: { d: string; p: number }[]; day: Side; night: Side };
 type Fix = { text: ReactElement; lost: number };
 export type Analysis = { real: number | null; run: number | null; stopShifts: number; stopLost: number; reasons: Group[]; remarks: Group[]; once: number; heads: HeadStory[]; fixes: Fix[] };
 
 // Add one shift to a group keyed by its normalised text (the first spelling seen is shown)
-const addTo = (m: Map<string, Group>, text: string, head: string, lost: number) => { const k = norm(text) || text; const g = m.get(k) ?? { text: text.trim(), shifts: 0, heads: new Set<string>(), lost: 0 }; g.shifts++; g.heads.add(head); g.lost += lost; m.set(k, g); };
+const addTo = (m: Map<string, Group>, text: string, head: string, lost: number) => { const k = norm(text) || text; const g = m.get(k) ?? { key: k, text: text.trim(), shifts: 0, heads: new Set<string>(), lost: 0 }; g.shifts++; g.heads.add(head); g.lost += lost; m.set(k, g); };
 
 // lines: already only the chosen shift(s). heads: only headers with a capacity.
 export function analyse(lines: ULine[], heads: UHead[]): Analysis {
@@ -62,7 +64,9 @@ export function analyse(lines: ULine[], heads: UHead[]): Analysis {
     const lo = ops[ops.length - 1]; const opLost = ops.length >= 2 && ops[0].u - lo.u >= SPLIT ? ((ops[0].u - lo.u) / 100) * half * lo.n : 0;
     if (swingLost >= 1) fixes.push({ lost: swingLost, text: <>{mname(h.id)} is up and down. If its running shifts matched its best {BEST} days ({p0(b21)} instead of {p0(run)}), about <b>{r0(swingLost)} more rollers</b>.</> });
     if (opLost >= 1) fixes.push({ lost: opLost, text: <>On {mname(h.id)}, <b>{lo.name}</b> gets {p0(lo.u)} against {p0(ops[0].u)} for {ops[0].name} ({plural(lo.n, 'shift')}). About <b>{r0(opLost)} rollers</b> short.</> });
-    return { id: h.id, real, run, b21, normal, stopShifts: stopS.length, stopLost: stopS.length * perStop, reasons: Array.from(rs).sort((a, b) => b[1] - a[1]), swingLost, ops, sizes, opLost, runDays: runC.map(c => ({ d: c.d, p: (c.r / c.capRun) * 100 })).sort((a, b) => b.p - a.p) };
+    const side = (t: 'DAY' | 'NIGHT'): Side => { const ss = Array.from(sh).filter(([k]) => k.endsWith(t)).map(([, v]) => v); const rn = ss.filter(v => v.ran && v.rollers > 0);
+      return { u: rn.length ? (rn.reduce((a, v) => a + v.rollers, 0) / (half * rn.length)) * 100 : null, n: rn.length, stops: ss.filter(v => !v.ran).length }; };
+    return { id: h.id, day: side('DAY'), night: side('NIGHT'), real, run, b21, normal, stopShifts: stopS.length, stopLost: stopS.length * perStop, reasons: Array.from(rs).sort((a, b) => b[1] - a[1]), swingLost, ops, sizes, opLost, runDays: runC.map(c => ({ d: c.d, p: (c.r / c.capRun) * 100 })).sort((a, b) => b.p - a.p) };
   }).filter(x => x.real != null);
   const rg = Array.from(reasons.values()).sort((a, b) => b.lost - a.lost);
   const all = Array.from(remarks.values()); const rm = all.filter(g => g.shifts >= 2).sort((a, b) => b.lost - a.lost || b.shifts - a.shifts);
@@ -110,6 +114,11 @@ function HowWorked() {
       <div className={h}>More rollers possible: up and down</div>
       <p>The gap between its best {BEST} days and its normal running %, × the capacity of all its running shifts. Example: best {BEST} days 92%, running 80%, running capacity 20,000: 12% × 20,000 = 2,400. Shown when the gap is {SPREAD} points or more.</p>
 
+      <div className={h}>Compared with last month</div>
+      <p>Last month is worked out the same way (Sundays left out, the same Day / Night choice). A header’s change is mentioned only when it moved {MOVE} points or more (74% to 52% is mentioned, 80% to 83% is not). Stop reasons show last month’s shifts, or “new this time”. While the month is still running, the days so far are compared with the whole of last month. On the Dashboard, a period that is not a whole month is compared with the same number of days just before it.</p>
+      <div className={h}>Day shift against night shift</div>
+      <p>Only on Whole day. Each shift’s % on its running shifts. Mentioned when they differ by {DN} points or more and each side has at least {DN_MIN} running shifts (day 88%, night 70% is mentioned; 82% and 78% is not). “Most stops on one shift” needs at least 3 stops, with 3 out of 4 or more on that shift.</p>
+
       <div className={h}>Keep in mind</div>
       <ul className="list-disc pl-6 space-y-1">
         <li>These are <b>estimates</b>, from what each header did on its own normal days.</li>
@@ -120,7 +129,10 @@ function HowWorked() {
     </div>}</div>);
 }
 
-export function GoingOn({ factory, when, a }: { factory: string; when: string; a: Analysis }) {
+export function GoingOn({ factory, when, a, prev, partial, both, before }: { factory: string; when: string; a: Analysis; prev: Analysis | null; partial: boolean; both: boolean; before: string }) {
+  const lm = prev && prev.real != null ? prev : null;     // last month, when it has data
+  const pv = (id: string) => lm?.heads.find(x => x.id === id);
+  const move = (now: number | null, was: number | null) => now == null || was == null ? '' : now - was >= 1 ? 'up from' : was - now >= 1 ? 'down from' : 'the same as';
   const [open, setOpen] = useState(true);
   const icon = (v: number | null) => v == null ? '⚪' : v >= 85 ? '🟢' : v >= 60 ? '🟠' : '🔴';
   return (<div className="rounded-xl border-2 border-amber-400 bg-slate-900 p-4 space-y-4">
@@ -128,20 +140,26 @@ export function GoingOn({ factory, when, a }: { factory: string; when: string; a
       <h3 className="text-xl font-bold">What is going on{when}</h3><span className="ml-auto text-lg font-bold text-slate-400">{open ? 'Hide ▲' : 'Show ▼'}</span></button>
     {open && <><div className="space-y-1">
       <p className="text-lg">{factory} made <P v={a.real}/> of what its headers could make. On the shifts they ran, they did <P v={a.run}/>.
-        {a.stopShifts > 0 ? <> Headers were stopped on <b>{plural(a.stopShifts, 'shift')}</b>, about <b>{r0(a.stopLost)} rollers</b> lost.</> : ' No header was stopped.'}</p></div>
+        {a.stopShifts > 0 ? <> Headers were stopped on <b>{plural(a.stopShifts, 'shift')}</b>, about <b>{r0(a.stopLost)} rollers</b> lost.</> : ' No header was stopped.'}</p>
+      {lm ? <p className="text-lg">Compared with {before}{partial ? ' (this period is not finished yet)' : ''}: {move(a.real, lm.real)} <P v={lm.real}/> made. Stops: {plural(a.stopShifts, 'shift')}, {a.stopShifts > lm.stopShifts ? 'up' : a.stopShifts < lm.stopShifts ? 'down' : 'the same as'}{a.stopShifts === lm.stopShifts ? '' : ' from'} {plural(lm.stopShifts, 'shift')}{lm.stopShifts ? ` (about ${r0(lm.stopLost)} rollers)` : ''}.</p>
+        : <p className="text-sm text-slate-400">No shift sheet data in {before} to compare with.</p>}</div>
 
     {a.fixes.length > 0 && <div className="space-y-1"><div className={h4}>Fix these first</div>
       <ol className="list-decimal pl-6 space-y-1 text-lg">{a.fixes.map((f, i) => <li key={i}>{f.text}</li>)}</ol>
       <p className="text-xs text-slate-500">Ranked by rollers lost. A stopped shift counts as that header’s normal running shift this month.</p></div>}
 
     {a.reasons.length > 0 && <div className="space-y-1"><div className={h4}>Why headers stopped</div>
-      <ul className="list-disc pl-6 space-y-0.5 text-slate-300">{a.reasons.map(g => <li key={g.text}><b>{g.text}</b>: {plural(g.shifts, 'shift')} on {names(g.heads)} · about {r0(g.lost)} rollers lost{g.heads.size >= 2 ? ' · more than one header, so look for a common cause' : ''}</li>)}</ul></div>}
+      <ul className="list-disc pl-6 space-y-0.5 text-slate-300">{a.reasons.map(g => <li key={g.text}><b>{g.text}</b>: {plural(g.shifts, 'shift')} on {names(g.heads)} · about {r0(g.lost)} rollers lost{g.heads.size >= 2 ? ' · more than one header, so look for a common cause' : ''}{lm ? (() => { const o = lm.reasons.find(x => x.key === g.key); return o ? ` · ${before} ${plural(o.shifts, 'shift')}` : ' · new this time'; })() : ''}</li>)}</ul></div>}
 
     {(a.remarks.length > 0 || a.once > 0) && <div className="space-y-1"><div className={h4}>Remarks written on running shifts</div>
       {a.remarks.length > 0 && <ul className="list-disc pl-6 space-y-0.5 text-slate-300">{a.remarks.map(g => <li key={g.text}>“{g.text}”: {plural(g.shifts, 'shift')} on {names(g.heads)}{g.lost >= 1 ? ` · about ${r0(g.lost)} rollers below normal` : ' · output was normal on those shifts'}</li>)}</ul>}
       {a.once > 0 && <p className="text-sm text-slate-400">{plural(a.once, 'other remark')} written only once. See them in the Production table.</p>}</div>}
 
     <div className="space-y-2"><div className={h4}>Each header, worst first</div>{a.heads.map(x => { const lost = x.real != null && x.run != null ? x.run - x.real : 0; const L: ReactElement[] = [];
+      const was = pv(x.id)?.real ?? null; if (x.real != null && was != null && Math.abs(x.real - was) >= MOVE) L.push(<li key="m" className={x.real < was ? 'text-red-400 font-semibold' : 'text-green-400 font-semibold'}>{x.real < was ? 'Fell' : 'Rose'} from {p0(was)} ({before}) to {p0(x.real)}.</li>);
+      if (both && x.day.u != null && x.night.u != null && x.day.n >= DN_MIN && x.night.n >= DN_MIN && Math.abs(x.day.u - x.night.u) >= DN) { const nl = x.night.u < x.day.u;
+        L.push(<li key="dn">The <b>{nl ? 'night' : 'day'} shift</b> does {Math.round(Math.abs(x.day.u - x.night.u))} points less than the {nl ? 'day' : 'night'} shift when running ({p0(nl ? x.night.u : x.day.u)} against {p0(nl ? x.day.u : x.night.u)}).</li>); }
+      if (both && x.stopShifts >= 3) { const big = Math.max(x.day.stops, x.night.stops); if (big >= 0.75 * x.stopShifts) L.push(<li key="ds">Most of its stops are on the <b>{x.night.stops > x.day.stops ? 'night' : 'day'} shift</b> ({big} of {x.stopShifts}).</li>); }
       if (x.stopShifts) L.push(<li key="s">Stopped {plural(x.stopShifts, 'shift')}: {x.reasons.slice(0, 3).map(([k, c]) => `${k} ${c}`).join(', ')}{x.reasons.length > 3 ? ', others' : ''}. About <b>{r0(x.stopLost)} rollers</b> lost{lost >= 1 ? <>; on the shifts it ran it did {p0(x.run)}</> : ''}.{lost >= GAP ? <b className="text-red-400"> Stops are its main problem.</b> : ''}</li>);
       if (x.run != null && x.run < SLOW) L.push(<li key="w">Even when running it is slow: <b>{p0(x.run)}</b>{x.normal != null ? `, about ${r0(x.normal)} rollers a shift` : ''}.</li>);
       const o = x.ops; if (x.opLost >= 1) L.push(<li key="o">Operator <b>{o[0].name}</b> gets {p0(o[0].u)} on it ({plural(o[0].n, 'shift')}), <b>{o[o.length - 1].name}</b> only {p0(o[o.length - 1].u)} ({plural(o[o.length - 1].n, 'shift')}).</li>);
