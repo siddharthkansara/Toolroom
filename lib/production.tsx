@@ -1,8 +1,9 @@
 'use client';
 import { useEffect, useState, type ReactElement } from 'react';
 import { supabase, rpc } from '@/lib/supabase';
-import { mname, FACTORIES } from '@/lib/factories';
+import { mname, FACTORIES, shiftOff } from '@/lib/factories';
 import { Err, enterTo, ring, useFormErrors, type Errs } from '@/lib/formErrors';
+import { analyse, GoingOn, BEST } from '@/lib/utilInsights';
 
 
 type Line = { work_date: string; shift: 'DAY' | 'NIGHT'; factory_id: string; machine_id: string; status: string; operator_name: string | null; roller_size: string | null; rollers: number; weight_kg: number | null; note: string | null; party_name: string | null; batch_no: string | null; heat_no: string | null; rollers_per_kg: number | null };
@@ -117,27 +118,31 @@ export function ProductionTable({ factory, from, to }: { factory: string; from: 
 }
 
 // ---- Header utilisation grid: dates down, headers across ----
-// "Leave out 0%" drops shifts with 0 rollers (not running) from every average. Best days = each header's BEST highest days in the month.
-const BEST = 21;
-type Cell = { r: number; cap: number };
+
+// "Leave out 0%" drops shifts with 0 rollers (not running) from every average, also a stopped shift inside a whole day (capRun). Best days = each header's BEST highest days in the month.
+type Cell = { r: number; cap: number; capRun: number };   // capRun = capacity of only the shifts that made rollers
 export function UtilGrid({ factory, from, to }: { factory: string; from: string; to: string }) {
   const long = spanDays(from, to) > 62; const [view, setView] = useState<'ALL' | 'DAY' | 'NIGHT'>('ALL');
   const [skip0, setSkip0] = useState(false); const [openH, setOpenH] = useState('');
   const heads = useHeads(factory).filter(h => h.daily_capacity).sort((a, b) => nat(a.id, b.id)); const L = useRpc<Line>('report_lines', factory, from, to, !long);
   if (long) return <p className="text-slate-400">The grid shows one month at a time. Pick a single month.</p>;
-  const dates = Array.from(new Set(L.data.map(x => x.work_date))).sort();
+  const data = L.data.filter(x => !shiftOff(x.work_date));   // Sundays (days off) are not counted anywhere on this tab
+  const dates = Array.from(new Set(data.map(x => x.work_date))).sort();
   const inView = (s: string) => view === 'ALL' || s === view;
-  const shiftsOn = (d: string) => new Set(L.data.filter(x => x.work_date === d && inView(x.shift)).map(x => x.shift)).size;
-  const cell = (d: string, h: Head): Cell | null => { const ls = L.data.filter(x => x.work_date === d && x.machine_id === h.id && inView(x.shift)); if (!ls.length) return null; return { r: ls.reduce((a, x) => a + x.rollers, 0), cap: (h.daily_capacity as number) / 2 * shiftsOn(d) }; };
-  const counts = (c: Cell | null): c is Cell => !!c && (!skip0 || c.r > 0);
-  const totalsByHead = heads.map(h => dates.reduce((a, d) => { const c = cell(d, h); return counts(c) ? { r: a.r + c.r, cap: a.cap + c.cap } : a; }, { r: 0, cap: 0 }));
-  const dayTot = (d: string) => { let r = 0, cap = 0; heads.forEach(h => { const c = cell(d, h);
-    if (skip0) { if (counts(c)) { r += c.r; cap += c.cap; } } else { r += c?.r ?? 0; cap += ((h.daily_capacity as number) / 2) * shiftsOn(d); } }); return { r, cap }; };
+  const shiftsOn = (d: string) => new Set(data.filter(x => x.work_date === d && inView(x.shift)).map(x => x.shift)).size;
+  const cell = (d: string, h: Head): Cell | null => { const ls = data.filter(x => x.work_date === d && x.machine_id === h.id && inView(x.shift)); if (!ls.length) return null; const half = (h.daily_capacity as number) / 2;
+    const byS = new Map<string, number>(); ls.forEach(x => byS.set(x.shift, (byS.get(x.shift) ?? 0) + x.rollers));
+    return { r: ls.reduce((a, x) => a + x.rollers, 0), cap: half * shiftsOn(d), capRun: half * Array.from(byS.values()).filter(v => v > 0).length }; };
+  const cp = (c: Cell, skip: boolean) => skip ? c.capRun : c.cap;
+  const counts = (c: Cell | null, skip = skip0): c is Cell => !!c && (!skip || c.r > 0);
+  const headTot = (h: Head, skip: boolean) => dates.reduce((a, d) => { const c = cell(d, h); return counts(c, skip) ? { r: a.r + c.r, cap: a.cap + cp(c, skip) } : a; }, { r: 0, cap: 0 });
+  const bestOf = (h: Head, skip: boolean) => { const days = dates.map(d => ({ d, c: cell(d, h) })).flatMap(x => counts(x.c, skip) ? [{ d: x.d, r: x.c.r, cap: cp(x.c, skip), p: (x.c.r / x.c.cap) * 100 }] : []).sort((a, b) => b.p - a.p).slice(0, BEST);
+    return { days, avg: pct(days.reduce((a, x) => a + x.r, 0), days.reduce((a, x) => a + x.cap, 0)) }; };
+  const totalsByHead = heads.map(h => headTot(h, skip0));
+  const dayTot = (d: string, skip = skip0) => { let r = 0, cap = 0; heads.forEach(h => { const c = cell(d, h);
+    if (skip) { if (counts(c, true)) { r += c.r; cap += c.capRun; } } else { r += c?.r ?? 0; cap += ((h.daily_capacity as number) / 2) * shiftsOn(d); } }); return { r, cap }; };
   const all = dates.reduce((a, d) => { const t = dayTot(d); return { r: a.r + t.r, cap: a.cap + t.cap }; }, { r: 0, cap: 0 });
-  const best = heads.map((h, i) => {
-    const days = dates.map(d => ({ d, c: cell(d, h) })).flatMap(x => counts(x.c) ? [{ d: x.d, r: x.c.r, cap: x.c.cap, p: (x.c.r / x.c.cap) * 100 }] : []).sort((a, b) => b.p - a.p).slice(0, BEST);
-    return { h, days, avg: pct(days.reduce((a, x) => a + x.r, 0), days.reduce((a, x) => a + x.cap, 0)), month: pct(totalsByHead[i].r, totalsByHead[i].cap) };
-  });
+  const best = heads.map((h, i) => ({ h, ...bestOf(h, skip0), month: pct(totalsByHead[i].r, totalsByHead[i].cap) }));
   const top = Math.max(100, ...best.map(b => b.avg ?? 0));     // scale: 0 to 100%, or more if a header beat its capacity
   const choice = (on: boolean) => `min-h-12 rounded-xl border-2 text-base font-bold ${on ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`;
   const shiftWord = view === 'ALL' ? 'days' : view === 'DAY' ? 'day shifts' : 'night shifts';
@@ -147,16 +152,17 @@ export function UtilGrid({ factory, from, to }: { factory: string; from: string;
         <div className="grid grid-cols-3 gap-2">{([['ALL', 'Whole day'], ['DAY', '☀ Day shift'], ['NIGHT', '🌙 Night shift']] as const).map(([v, l]) => <button key={v} onClick={() => setView(v)} className={choice(view === v)}>{l}</button>)}</div></div>
       <div><span className="block text-sm font-semibold text-slate-300 mb-1">0% (not running) in averages</span>
         <div className="grid grid-cols-2 gap-2"><button onClick={() => setSkip0(false)} className={choice(!skip0)}>Count 0%</button><button onClick={() => setSkip0(true)} className={choice(skip0)}>Leave out 0%</button></div></div></div>
+    {dates.length > 0 && heads.length > 0 && <GoingOn factory={factory} when={view === 'ALL' ? '' : view === 'DAY' ? ' (day shifts)' : ' (night shifts)'} a={analyse(data.filter(x => inView(x.shift)), heads)}/>}
     {!heads.length && <p className="text-sm text-amber-300">No header capacities are set yet (owner: Dashboard → Shift sheet reports → Headers).</p>}
     {L.err && <p className="text-red-400 font-semibold">Could not load: {L.err}</p>}
     {L.busy && <p className="text-slate-400">Loading…</p>}
     <div className="overflow-x-auto rounded-xl border border-slate-800"><table className="w-full text-left" style={{ minWidth: 120 + heads.length * 80 }}>
       <thead className="bg-slate-800 text-slate-300 text-sm"><tr><th className={th}>Date</th>{heads.map(h => <th key={h.id} className={th}>{mname(h.id)}</th>)}<th className={th}>Average</th></tr></thead>
       <tbody>{dates.filter(d => shiftsOn(d) > 0).map(d => <tr key={d} className="border-t border-slate-800"><td className={td + ' font-bold'}>{dayLabel(d)}</td>
-        {heads.map(h => { const c = cell(d, h); return <td key={h.id} className={td + (c && !counts(c) ? ' opacity-40' : '')}><P v={c ? pct(c.r, c.cap) : null}/></td>; })}<td className={td + ' bg-slate-800'}><P v={pct(dayTot(d).r, dayTot(d).cap)}/></td></tr>)}
+        {heads.map(h => { const c = cell(d, h); return <td key={h.id} className={td + (c && !counts(c) ? ' opacity-40' : '')}><P v={c ? pct(c.r, c.cap) : null}/>{skip0 && c && c.r > 0 && c.capRun < c.cap && <span className="text-sky-400 font-bold" title="One shift this day made 0. That shift is left out of the averages."> •</span>}</td>; })}<td className={td + ' bg-slate-800'}><P v={pct(dayTot(d).r, dayTot(d).cap)}/></td></tr>)}
         {!dates.length && !L.busy && <tr><td colSpan={heads.length + 2} className="px-3 py-6 text-center text-slate-500">No shift sheet data in this period.</td></tr>}
         {dates.length > 0 && <tr className="border-t-2 border-slate-600 bg-amber-400/20 font-extrabold"><td className={td}>Average</td>{totalsByHead.map((t, i) => <td key={heads[i].id} className={td}><P v={pct(t.r, t.cap)}/></td>)}<td className={td}><P v={pct(all.r, all.cap)}/></td></tr>}</tbody></table></div>
-    <p className="text-xs text-slate-500">Each cell = rollers forged ÷ that header’s capacity for the chosen shift(s). “—” means no entry for that header. Green 85% and above, amber 60–85%, red below 60%.{skip0 ? ' Leave out 0%: faded 0% cells and headers with no entry are not counted in any average.' : ' Count 0%: a header that did not run counts as 0% in the day average.'}</p>
+    <p className="text-xs text-slate-500">Each cell = rollers forged ÷ that header’s capacity for the chosen shift(s). “—” means no entry for that header. Green 85% and above, amber 60–85%, red below 60%.{skip0 ? ' Leave out 0%: the cells stay the same; faded 0% cells, 0% shifts inside a day (marked •) and headers with no entry are left out of the averages only.' : ' Count 0%: a header that did not run counts as 0% in the day average.'}</p>
 
     {dates.length > 0 && heads.length > 0 && <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-4">
       <div><h3 className="text-xl font-bold">Best {BEST} {shiftWord} of each header</h3>
@@ -177,6 +183,7 @@ export function UtilGrid({ factory, from, to }: { factory: string; from: string;
             <td className={td}><button className="min-h-10 px-3 rounded-lg border-2 border-slate-700 bg-slate-900 font-bold" onClick={() => setOpenH(openH === b.h.id ? '' : b.h.id)}>{openH === b.h.id ? 'Hide days' : 'Show days'}</button></td></tr>,
           openH === b.h.id && <tr key={b.h.id + 'd'} className="bg-slate-800"><td colSpan={6} className="px-2 py-2"><div className="flex flex-wrap gap-2">{b.days.map((x, i) => <span key={x.d} className="rounded-lg bg-slate-900 px-2 py-1 text-sm"><span className="text-slate-400">{i + 1}.</span> {dayLabel(x.d)} · <P v={x.p}/></span>)}{!b.days.length && <span className="text-slate-500">No days counted.</span>}</div></td></tr>])}</tbody></table></div>
     </div>}
+
   </div>);
 }
 
