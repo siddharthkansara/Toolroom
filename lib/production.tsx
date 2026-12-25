@@ -4,6 +4,7 @@ import { supabase, rpc } from '@/lib/supabase';
 import { mname, FACTORIES, shiftOff } from '@/lib/factories';
 import { Err, enterTo, ring, useFormErrors, type Errs } from '@/lib/formErrors';
 import { analyse, GoingOn, BEST } from '@/lib/utilInsights';
+import { RunSplit } from '@/lib/runningSplit';
 
 
 type Line = { work_date: string; shift: 'DAY' | 'NIGHT'; factory_id: string; machine_id: string; status: string; operator_name: string | null; roller_size: string | null; rollers: number; weight_kg: number | null; note: string | null; party_name: string | null; batch_no: string | null; heat_no: string | null; rollers_per_kg: number | null };
@@ -158,6 +159,7 @@ export function UtilGrid({ factory, from, to }: { factory: string; from: string;
       <div><span className="block text-sm font-semibold text-slate-300 mb-1">0% (not running) in averages</span>
         <div className="grid grid-cols-2 gap-2"><button onClick={() => setSkip0(false)} className={choice(!skip0)}>Count 0%</button><button onClick={() => setSkip0(true)} className={choice(skip0)}>Leave out 0%</button></div></div></div>
     {dates.length > 0 && heads.length > 0 && <GoingOn factory={factory} when={view === 'ALL' ? '' : view === 'DAY' ? ' (day shifts)' : ' (night shifts)'} a={analyse(data.filter(x => inView(x.shift)), heads)} prev={LP.busy || LP.err ? null : analyse(LP.data.filter(x => !shiftOff(x.work_date) && inView(x.shift)), heads)} partial={new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10) < to} both={view === 'ALL'} before={isMonth ? 'last month' : `the ${spanDays(from, to)} days before`}/>}
+    {heads.length > 0 && <RunSplit lines={data.filter(x => inView(x.shift))} heads={heads} from={from} to={to} view={view}/>}
     {!heads.length && <p className="text-sm text-amber-300">No header capacities are set yet (owner: Dashboard → Shift sheet reports → Headers).</p>}
     {L.err && <p className="text-red-400 font-semibold">Could not load: {L.err}</p>}
     {L.busy && <p className="text-slate-400">Loading…</p>}
