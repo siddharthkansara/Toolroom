@@ -7,7 +7,8 @@ import { mname } from '@/lib/factories';
 // an up-and-down header loses the gap between its normal running shifts and its best BEST days.
 
 export const GAP = 10, SLOW = 75, SPREAD = 15, SPLIT = 10, BEST = 21;
-export const MOVE = 5, DN = 10, DN_MIN = 3;   // vs last month: change worth mentioning; day vs night: gap worth mentioning, running shifts needed on each side   // stops gap, slow when running, up and down, operator / size difference (points or %)
+export const MOVE = 5, DN = 10, DN_MIN = 3;
+export const STREAK = 3, SAME = 3, WEEK = 10, OP_MIN = 3;   // long stop: shifts in a row; same reason on one day: headers; weekday: points below the rest; operator ranking: shifts needed   // vs last month: change worth mentioning; day vs night: gap worth mentioning, running shifts needed on each side   // stops gap, slow when running, up and down, operator / size difference (points or %)
 export type ULine = { work_date: string; shift: 'DAY' | 'NIGHT'; machine_id: string; status: string; operator_name: string | null; roller_size: string | null; rollers: number; note: string | null };
 export type UHead = { id: string; daily_capacity: number | null };
 
@@ -23,9 +24,12 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 type Group = { key: string; text: string; shifts: number; heads: Set<string>; lost: number };
 type Side = { u: number | null; n: number; stops: number };   // one shift (day or night) of a header: % on running shifts, running shifts, stops
 type Gap = { name: string; u: number; n: number };
-type HeadStory = { id: string; real: number | null; run: number | null; b21: number | null; normal: number | null; stopShifts: number; stopLost: number; reasons: [string, number][]; swingLost: number; ops: Gap[]; sizes: Gap[]; opLost: number; runDays: { d: string; p: number }[]; day: Side; night: Side };
+type Week = { w: number; u: number; rest: number; n: number };   // a weekday well below the other days: its %, the rest, how many of that weekday
+type Run = { head: string; reason: string; key: string; n: number; a: string; b: string; lost: number };
+type OpRank = { name: string; u: number; n: number; heads: Set<string> };
+type HeadStory = { half: number; cells: { d: string; r: number; cap: number }[]; week: Week | null; id: string; real: number | null; run: number | null; b21: number | null; normal: number | null; stopShifts: number; stopLost: number; reasons: [string, number][]; swingLost: number; ops: Gap[]; sizes: Gap[]; opLost: number; runDays: { d: string; p: number }[]; day: Side; night: Side };
 type Fix = { text: ReactElement; lost: number };
-export type Analysis = { real: number | null; run: number | null; stopShifts: number; stopLost: number; reasons: Group[]; remarks: Group[]; once: number; heads: HeadStory[]; fixes: Fix[] };
+export type Analysis = { runs: Run[]; same: { d: string; text: string; heads: Set<string> }[]; week: Week | null; ops: OpRank[]; real: number | null; run: number | null; stopShifts: number; stopLost: number; reasons: Group[]; remarks: Group[]; once: number; heads: HeadStory[]; fixes: Fix[] };
 
 // Add one shift to a group keyed by its normalised text (the first spelling seen is shown)
 const addTo = (m: Map<string, Group>, text: string, head: string, lost: number) => { const k = norm(text) || text; const g = m.get(k) ?? { key: k, text: text.trim(), shifts: 0, heads: new Set<string>(), lost: 0 }; g.shifts++; g.heads.add(head); g.lost += lost; m.set(k, g); };
@@ -66,16 +70,47 @@ export function analyse(lines: ULine[], heads: UHead[]): Analysis {
     if (opLost >= 1) fixes.push({ lost: opLost, text: <>On {mname(h.id)}, <b>{lo.name}</b> gets {p0(lo.u)} against {p0(ops[0].u)} for {ops[0].name} ({plural(lo.n, 'shift')}). About <b>{r0(opLost)} rollers</b> short.</> });
     const side = (t: 'DAY' | 'NIGHT'): Side => { const ss = Array.from(sh).filter(([k]) => k.endsWith(t)).map(([, v]) => v); const rn = ss.filter(v => v.ran && v.rollers > 0);
       return { u: rn.length ? (rn.reduce((a, v) => a + v.rollers, 0) / (half * rn.length)) * 100 : null, n: rn.length, stops: ss.filter(v => !v.ran).length }; };
-    return { id: h.id, day: side('DAY'), night: side('NIGHT'), real, run, b21, normal, stopShifts: stopS.length, stopLost: stopS.length * perStop, reasons: Array.from(rs).sort((a, b) => b[1] - a[1]), swingLost, ops, sizes, opLost, runDays: runC.map(c => ({ d: c.d, p: (c.r / c.capRun) * 100 })).sort((a, b) => b.p - a.p) };
+    return { half, cells: cells.map(c => ({ d: c.d, r: c.r, cap: c.cap })), week: null, id: h.id, day: side('DAY'), night: side('NIGHT'), real, run, b21, normal, stopShifts: stopS.length, stopLost: stopS.length * perStop, reasons: Array.from(rs).sort((a, b) => b[1] - a[1]), swingLost, ops, sizes, opLost, runDays: runC.map(c => ({ d: c.d, p: (c.r / c.capRun) * 100 })).sort((a, b) => b.p - a.p) };
   }).filter(x => x.real != null);
   const rg = Array.from(reasons.values()).sort((a, b) => b.lost - a.lost);
   const all = Array.from(remarks.values()); const rm = all.filter(g => g.shifts >= 2).sort((a, b) => b.lost - a.lost || b.shifts - a.shifts);
-  rg.forEach(g => { if (g.lost >= 1) fixes.push({ lost: g.lost, text: <><b>{g.text}</b> stopped {names(g.heads)} for {plural(g.shifts, 'shift')}. About <b>{r0(g.lost)} rollers</b> lost.</> }); });
+  // Long stops: the same reason on back-to-back shifts of a header. Sundays are not in the data, so Saturday night
+  // then Monday day counts as back to back. A shift with no entry breaks the run.
+  const kinds = Array.from(new Set(lines.map(x => x.shift))).sort();          // 'DAY' sorts before 'NIGHT'
+  const seq = dates.flatMap(d => kinds.map(t => d + t)); const runs: Run[] = [];
+  hs.forEach(h => { const st = new Map<string, string>(), txt = new Map<string, string>();
+    lines.filter(x => x.machine_id === h.id).forEach(x => { const k = sk(x); if (x.status === 'RAN') { st.set(k, 'RAN'); return; }
+      if (st.get(k) === 'RAN') return; const t = x.note?.trim() || 'No reason given'; const nk = norm(t) || t; st.set(k, nk); if (!txt.has(nk)) txt.set(nk, t); });
+    for (let i = 0; i < seq.length;) { const r = st.get(seq[i]); if (!r || r === 'RAN') { i++; continue; }
+      let j = i; while (j + 1 < seq.length && st.get(seq[j + 1]) === r) j++;
+      const n = j - i + 1; if (n >= STREAK) runs.push({ head: h.id, reason: txt.get(r) as string, key: r, n, a: seq[i], b: seq[j], lost: n * (h.normal ?? h.half) }); i = j + 1; } });
+  runs.sort((x, y) => y.n - x.n || y.lost - x.lost);
+  // The same reason stopping several headers on the same day
+  const sm = new Map<string, { d: string; text: string; heads: Set<string> }>();
+  lines.filter(x => x.status === 'NOT_RUNNING').forEach(x => { const t = x.note?.trim() || 'No reason given'; const k = x.work_date + '|' + (norm(t) || t); const g = sm.get(k) ?? { d: x.work_date, text: t, heads: new Set<string>() }; g.heads.add(x.machine_id); sm.set(k, g); });
+  const same = Array.from(sm.values()).filter(g => g.heads.size >= SAME).sort((x, y) => y.heads.size - x.heads.size || x.d.localeCompare(y.d)).slice(0, 5);
+  // Weekdays: a weekday {WEEK} points or more below the other days (real %, stops included)
+  const weekOf = (cells: { d: string; r: number; cap: number }[], minN: number): Week | null => {
+    const by = new Map<number, { r: number; cap: number; ds: Set<string> }>(); let tr = 0, tc = 0;
+    cells.forEach(c => { const w = new Date(c.d + 'T00:00:00Z').getUTCDay(); const g = by.get(w) ?? { r: 0, cap: 0, ds: new Set<string>() }; g.r += c.r; g.cap += c.cap; g.ds.add(c.d); by.set(w, g); tr += c.r; tc += c.cap; });
+    let worst: Week | null = null;
+    by.forEach((g, w) => { if (g.ds.size < minN || g.cap <= 0 || tc - g.cap <= 0) return; const u = (g.r / g.cap) * 100, rest = ((tr - g.r) / (tc - g.cap)) * 100;
+      if (rest - u >= WEEK && (!worst || rest - u > worst.rest - worst.u)) worst = { w, u, rest, n: g.ds.size }; });
+    return worst; };
+  hs.forEach(h => { h.week = weekOf(h.cells, 3); });
+  // Operators across all headers: % when running = their rollers / capacity of the shifts they ran
+  const halfOf = new Map(heads.map(h => [h.id, (h.daily_capacity ?? 0) / 2])); const om = new Map<string, { r: number; c: number; sh: Set<string>; heads: Set<string> }>();
+  lines.filter(x => x.status === 'RAN' && x.operator_name && halfOf.get(x.machine_id)).forEach(x => { const g = om.get(x.operator_name as string) ?? { r: 0, c: 0, sh: new Set<string>(), heads: new Set<string>() };
+    const k = x.machine_id + sk(x); g.r += x.rollers; if (!g.sh.has(k)) { g.sh.add(k); g.c += halfOf.get(x.machine_id) as number; } g.heads.add(x.machine_id); om.set(x.operator_name as string, g); });
+  const ops = Array.from(om, ([name, g]) => ({ name, u: (g.r / g.c) * 100, n: g.sh.size, heads: g.heads })).filter(o => o.n >= OP_MIN).sort((x, y) => y.u - x.u);
+  rg.forEach(g => { const lr = runs.find(x => x.key === g.key); if (g.lost >= 1) fixes.push({ lost: g.lost, text: <><b>{g.text}</b> stopped {names(g.heads)} for {plural(g.shifts, 'shift')}{lr ? `, including ${lr.n} in a row on ${mname(lr.head)}` : ''}. About <b>{r0(g.lost)} rollers</b> lost.</> }); });
   rm.forEach(g => { if (g.lost >= 1) fixes.push({ lost: g.lost, text: <>“{g.text}” was written on {plural(g.shifts, 'running shift')} ({names(g.heads)}). Those shifts made about <b>{r0(g.lost)} fewer rollers</b> than normal.</> }); });
-  return { real: pct(fR, fC), run: pct(fRr, fRc), stopShifts: hs.reduce((a, x) => a + x.stopShifts, 0), stopLost: hs.reduce((a, x) => a + x.stopLost, 0), reasons: rg, remarks: rm, once: all.length - rm.length,
+  return { runs, same, week: weekOf(hs.flatMap(h => h.cells), 2), ops, real: pct(fR, fC), run: pct(fRr, fRc), stopShifts: hs.reduce((a, x) => a + x.stopShifts, 0), stopLost: hs.reduce((a, x) => a + x.stopLost, 0), reasons: rg, remarks: rm, once: all.length - rm.length,
     heads: hs.sort((a, b) => (a.real as number) - (b.real as number)), fixes: fixes.sort((a, b) => b.lost - a.lost).slice(0, 3) };
 }
 
+const WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const shiftLabel = (k: string) => `${dayLabel(k.slice(0, 10))} ${k.slice(10) === 'DAY' ? 'day' : 'night'}`;
 const P = ({ v }: { v: number | null }) => v == null ? <span className="text-slate-500">—</span> : <span className={v >= 85 ? 'text-green-400 font-bold' : v >= 60 ? 'text-amber-300 font-bold' : 'text-red-400 font-bold'}>{v.toFixed(1)}%</span>;
 const h4 = 'text-lg font-bold text-amber-300';
 
@@ -119,6 +154,13 @@ function HowWorked() {
       <div className={h}>Day shift against night shift</div>
       <p>Only on Whole day. Each shift’s % on its running shifts. Mentioned when they differ by {DN} points or more and each side has at least {DN_MIN} running shifts (day 88%, night 70% is mentioned; 82% and 78% is not). “Most stops on one shift” needs at least 3 stops, with 3 out of 4 or more on that shift.</p>
 
+      <div className={h}>Long stops</div>
+      <p>The same reason on back-to-back shifts of one header, {STREAK} shifts or more. Sundays are skipped, so Saturday night then Monday day counts as back to back; a shift with no entry breaks the run. Rollers lost = shifts × that header’s normal running shift. Also listed: one reason that stopped {SAME} or more headers on the same day.</p>
+      <div className={h}>Weekdays</div>
+      <p>Each weekday’s real % (stopped shifts count as 0) against all the other days together. Mentioned when it is {WEEK} points or more lower: for all headers when that weekday came at least twice, for one header at least 3 times.</p>
+      <div className={h}>Operators, all headers</div>
+      <p>An operator’s rollers ÷ the capacity of the shifts they ran, on every header they worked on. Only operators with {OP_MIN} or more running shifts. A big size or a slow header pulls an operator down, so compare operators on the same header too.</p>
+
       <div className={h}>Keep in mind</div>
       <ul className="list-disc pl-6 space-y-1">
         <li>These are <b>estimates</b>, from what each header did on its own normal days.</li>
@@ -133,7 +175,7 @@ export function GoingOn({ factory, when, a, prev, partial, both, before }: { fac
   const lm = prev && prev.real != null ? prev : null;     // last month, when it has data
   const pv = (id: string) => lm?.heads.find(x => x.id === id);
   const move = (now: number | null, was: number | null) => now == null || was == null ? '' : now - was >= 1 ? 'up from' : was - now >= 1 ? 'down from' : 'the same as';
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const icon = (v: number | null) => v == null ? '⚪' : v >= 85 ? '🟢' : v >= 60 ? '🟠' : '🔴';
   return (<div className="rounded-xl border-2 border-amber-400 bg-slate-900 p-4 space-y-4">
     <button onClick={() => setOpen(!open)} aria-expanded={open} className="w-full min-h-12 flex items-center gap-2 text-left">
@@ -151,6 +193,23 @@ export function GoingOn({ factory, when, a, prev, partial, both, before }: { fac
     {a.reasons.length > 0 && <div className="space-y-1"><div className={h4}>Why headers stopped</div>
       <ul className="list-disc pl-6 space-y-0.5 text-slate-300">{a.reasons.map(g => <li key={g.text}><b>{g.text}</b>: {plural(g.shifts, 'shift')} on {names(g.heads)} · about {r0(g.lost)} rollers lost{g.heads.size >= 2 ? ' · more than one header, so look for a common cause' : ''}{lm ? (() => { const o = lm.reasons.find(x => x.key === g.key); return o ? ` · ${before} ${plural(o.shifts, 'shift')}` : ' · new this time'; })() : ''}</li>)}</ul></div>}
 
+    {(a.runs.length > 0 || a.same.length > 0) && <div className="space-y-1"><div className={h4}>Long stops</div>
+      <ul className="list-disc pl-6 space-y-0.5 text-slate-300">
+        {a.runs.slice(0, 8).map((r, i) => <li key={'r' + i}><b>{mname(r.head)}</b> was stopped for <b>{r.reason}</b> for <b>{r.n} shifts in a row</b> ({shiftLabel(r.a)} to {shiftLabel(r.b)}), about {r0(r.lost)} rollers lost.</li>)}
+        {a.runs.length > 8 && <li>{plural(a.runs.length - 8, 'more long stop')}.</li>}
+        {a.same.map((g, i) => <li key={'s' + i}><b>{g.text}</b> stopped <b>{g.heads.size} headers</b> on {dayLabel(g.d)} ({names(g.heads)}). Looks like one shared cause.</li>)}</ul></div>}
+
+    {(a.week || a.heads.some(x => x.week)) && <div className="space-y-1"><div className={h4}>Weekdays</div>
+      <ul className="list-disc pl-6 space-y-0.5 text-slate-300">
+        {a.week && <li>All headers: <b>{WD[a.week.w]}s</b> made {p0(a.week.u)}, against {p0(a.week.rest)} on the other days ({Math.round(a.week.rest - a.week.u)} points lower, {plural(a.week.n, WD[a.week.w])}).</li>}
+        {a.heads.filter(x => x.week).map(x => { const w = x.week as Week; return <li key={x.id}><b>{mname(x.id)}</b>: {WD[w.w]}s {p0(w.u)} against {p0(w.rest)} on other days.</li>; })}</ul></div>}
+
+    {a.ops.length >= 2 && <div className="space-y-1"><div className={h4}>Operators, all headers</div>
+      <div className="overflow-x-auto rounded-xl border border-slate-800"><table className="w-full min-w-[520px] text-left">
+        <thead className="bg-slate-800 text-slate-300 text-sm"><tr>{['#', 'Operator', '% when running', 'Shifts', 'Headers'].map(t => <th key={t} className="px-2 py-2">{t}</th>)}</tr></thead>
+        <tbody>{a.ops.map((o, i) => <tr key={o.name} className="border-t border-slate-800"><td className="px-2 py-1.5 text-slate-400">{i + 1}</td><td className="px-2 py-1.5 font-bold">{o.name}</td><td className="px-2 py-1.5"><P v={o.u}/></td><td className="px-2 py-1.5">{o.n}</td><td className="px-2 py-1.5 text-slate-300">{names(o.heads)}</td></tr>)}</tbody></table></div>
+      <p className="text-xs text-slate-500">Only operators with at least {OP_MIN} running shifts. Headers and sizes differ, so read this together with each header’s own operator note below.</p></div>}
+
     {(a.remarks.length > 0 || a.once > 0) && <div className="space-y-1"><div className={h4}>Remarks written on running shifts</div>
       {a.remarks.length > 0 && <ul className="list-disc pl-6 space-y-0.5 text-slate-300">{a.remarks.map(g => <li key={g.text}>“{g.text}”: {plural(g.shifts, 'shift')} on {names(g.heads)}{g.lost >= 1 ? ` · about ${r0(g.lost)} rollers below normal` : ' · output was normal on those shifts'}</li>)}</ul>}
       {a.once > 0 && <p className="text-sm text-slate-400">{plural(a.once, 'other remark')} written only once. See them in the Production table.</p>}</div>}
@@ -160,6 +219,7 @@ export function GoingOn({ factory, when, a, prev, partial, both, before }: { fac
       if (both && x.day.u != null && x.night.u != null && x.day.n >= DN_MIN && x.night.n >= DN_MIN && Math.abs(x.day.u - x.night.u) >= DN) { const nl = x.night.u < x.day.u;
         L.push(<li key="dn">The <b>{nl ? 'night' : 'day'} shift</b> does {Math.round(Math.abs(x.day.u - x.night.u))} points less than the {nl ? 'day' : 'night'} shift when running ({p0(nl ? x.night.u : x.day.u)} against {p0(nl ? x.day.u : x.night.u)}).</li>); }
       if (both && x.stopShifts >= 3) { const big = Math.max(x.day.stops, x.night.stops); if (big >= 0.75 * x.stopShifts) L.push(<li key="ds">Most of its stops are on the <b>{x.night.stops > x.day.stops ? 'night' : 'day'} shift</b> ({big} of {x.stopShifts}).</li>); }
+      if (x.week) L.push(<li key="wk">{WD[x.week.w]}s are weak: {p0(x.week.u)} against {p0(x.week.rest)} on other days.</li>);
       if (x.stopShifts) L.push(<li key="s">Stopped {plural(x.stopShifts, 'shift')}: {x.reasons.slice(0, 3).map(([k, c]) => `${k} ${c}`).join(', ')}{x.reasons.length > 3 ? ', others' : ''}. About <b>{r0(x.stopLost)} rollers</b> lost{lost >= 1 ? <>; on the shifts it ran it did {p0(x.run)}</> : ''}.{lost >= GAP ? <b className="text-red-400"> Stops are its main problem.</b> : ''}</li>);
       if (x.run != null && x.run < SLOW) L.push(<li key="w">Even when running it is slow: <b>{p0(x.run)}</b>{x.normal != null ? `, about ${r0(x.normal)} rollers a shift` : ''}.</li>);
       const o = x.ops; if (x.opLost >= 1) L.push(<li key="o">Operator <b>{o[0].name}</b> gets {p0(o[0].u)} on it ({plural(o[0].n, 'shift')}), <b>{o[o.length - 1].name}</b> only {p0(o[o.length - 1].u)} ({plural(o[o.length - 1].n, 'shift')}).</li>);
