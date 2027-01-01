@@ -56,6 +56,8 @@ const Choice = ({ opts, val, set, warn }: { opts: [string, string][]; val: strin
     className={`min-h-12 px-5 rounded-xl border-2 text-lg font-bold ${val === o ? (o === warn ? 'border-red-500 bg-red-600/20' : 'border-amber-400 bg-amber-400/20') : 'border-slate-700 bg-slate-900'}`}>{val === o ? '✓ ' : ''}{l}</button>)}</div>);
 const n2 = (v: number) => Math.round(v * 100) / 100;
 const dayBefore = (d: string) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
+const dayAfter = (d: string) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + 1); return x.toISOString().slice(0, 10); };
+const stepDay = (d: string, back: boolean) => { let x = back ? dayBefore(d) : dayAfter(d); while (shiftOff(x)) x = back ? dayBefore(x) : dayAfter(x); return x; };   // the arrows skip days off (Sunday)
 const dShort = (d: string) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' });
 // A save or delete refused because a later line no longer fits carries hint 'open:<date>:<shift>' (migration 49)
 const openHint = (h?: string): { date: string; shift: Shift } | null => { const m = /^open:(\d{4}-\d{2}-\d{2}):(DAY|NIGHT)$/.exec(h ?? ''); return m ? { date: m[1], shift: m[2] as Shift } : null; };
@@ -347,9 +349,72 @@ const ambiguous = (k: string) => num(t[k] ?? '') > 0 && sizes(k).length > 1 && !
 }
 
 // ---- The Shift Sheet screen ----
+// ---- Total of both shifts for one date (read only) ----
+function DayTotal({ factory, date, machines, rolls, ops, pick }: { factory: string; date: string; machines: HeaderMachine[]; rolls: RollerMaster[]; ops: HeaderOperator[]; pick: (s: Shift) => void }) {
+  const [rows, setRows] = useState<ShiftEntry[]>([]); const [sheets, setSheets] = useState<SheetRow[]>([]); const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let live = true; setReady(false);
+    Promise.all([
+      supabase.from('shift_entries_live').select('*').eq('factory_id', factory).eq('work_date', date).order('created_at'),
+      supabase.from('shift_sheets').select('*').eq('factory_id', factory).eq('work_date', date)]).then(([e, s]) => {
+      if (!live) return;
+      setRows((e.data ?? []) as unknown as ShiftEntry[]); setSheets((s.data ?? []) as unknown as SheetRow[]); setReady(true);
+    });
+    return () => { live = false; };
+  }, [factory, date]);
+  const sizeOf = new Map(rolls.map(r => [r.id, r.roller_size])); const opName = new Map(ops.map(o => [o.id, o.name]));
+  const n0 = (v: number) => v.toLocaleString('en-IN'); const kgOf = (l: ShiftEntry[]) => l.reduce((a, e) => a + Number(e.weight_kg ?? 0), 0);
+  const rollOf = (l: ShiftEntry[]) => l.reduce((a, e) => a + e.rollers_forged, 0);
+  const of = (sh: Shift, m?: string) => rows.filter(e => e.shift === sh && (!m || e.machine_id === m));
+  /* Utilisation = rollers ÷ header capacity; one shift is half the daily capacity (same as Records → Production table). A header without a capacity is left out. */
+  const capOf = new Map(machines.map(m => [m.id, m.daily_capacity ?? 0]));
+  const util = (l: ShiftEntry[], shifts: number) => { const caps = machines.filter(m => capOf.get(m.id)); const ids = new Set(caps.map(m => m.id));
+    const cap = caps.reduce((a, m) => a + (m.daily_capacity as number), 0) / 2 * shifts; return cap > 0 ? rollOf(l.filter(e => ids.has(e.machine_id))) / cap * 100 : null; };
+  const U = ({ v }: { v: number | null }) => v == null ? <span className="text-slate-500">—</span> : <span className={`font-bold ${v >= 85 ? 'text-green-400' : v >= 60 ? 'text-amber-300' : 'text-red-400'}`}>{v.toFixed(1)}%</span>;
+  const td = 'px-3 py-2 align-top whitespace-nowrap';
+  const box = (sh: Shift, title: string) => { const l = of(sh); const done = sheets.find(s => s.shift === sh)?.completed_at;
+    return (<div className="rounded-xl bg-slate-900 border border-slate-800 p-4 space-y-1">
+      <div className="text-lg font-bold text-slate-300">{title}</div>
+      <div><b className="text-3xl text-amber-300">{n0(rollOf(l))}</b> <span className="text-xl">rollers</span> <span className="text-slate-400">· {n0(kgOf(l))} kg</span></div>
+      <div className="text-lg">Utilisation <U v={util(l, 1)}/></div>
+      <div className={`text-sm font-semibold ${done ? 'text-green-400' : 'text-slate-400'}`}>{done ? `✔ Sheet complete · ${fmt(done)}` : 'Sheet not complete yet'}</div>
+      <button className="text-amber-300 font-bold underline min-h-10" onClick={() => pick(sh)}>Open the {sh === 'DAY' ? 'day' : 'night'} sheet</button></div>); };
+  /* one table row per sheet line; a shift with no line gets a "No entry" row */
+  const lineRow = (m: HeaderMachine, sh: Shift, e: ShiftEntry | null, first: boolean, span: number) => { const cap = capOf.get(m.id) ?? 0;
+    return (<tr key={`${m.id}${sh}${e?.id ?? 'none'}`} className="border-t border-slate-800">
+      {first && <td rowSpan={span} className={td + ' font-extrabold text-xl border-r border-slate-800'}>{mname(m.id)}</td>}
+      <td className={td}>{sh === 'DAY' ? '☀ Day' : '🌙 Night'}</td>
+      {!e ? <><td colSpan={5} className={td + ' text-amber-300 font-semibold'}>No entry</td><td className={td}>—</td><td className={td}>—</td><td className={td}><U v={null}/></td></>
+        : e.status === 'NOT_RUNNING' ? <><td colSpan={5} className={td + ' text-slate-400'}>Not running{e.note ? `: ${e.note}` : ''}</td><td className={td}>0</td><td className={td}>—</td><td className={td}><U v={cap ? 0 : null}/></td></>
+        : <><td className={td + ' font-bold'}>{rollerLabel(factory, sizeOf.get(e.roller_id ?? '') ?? '—')}</td><td className={td}>{e.operator_id ? opName.get(e.operator_id) ?? 'Operator' : 'No operator'}</td>
+          <td className={td}>{e.batch_no || '—'}</td><td className={td}>{e.heat_no || '—'}</td><td className={td}>{e.wire_size || '—'}</td>
+          <td className={td + ' font-bold'}>{n0(e.rollers_forged)}</td><td className={td}>{e.weight_kg != null ? n0(Number(e.weight_kg)) : '—'}</td><td className={td}><U v={cap ? e.rollers_forged / (cap / 2) * 100 : null}/></td></>}</tr>); };
+  const totalRow = (label: string, l: ShiftEntry[], u: number | null, strong: boolean) => (<tr className={`border-t-2 border-slate-700 bg-slate-800 ${strong ? 'font-extrabold text-xl' : 'font-bold'}`}>
+    <td colSpan={7} className={td}>{label}</td><td className={td + ' text-amber-300'}>{n0(rollOf(l))}</td><td className={td}>{n0(kgOf(l))}</td><td className={td}><U v={u}/></td></tr>);
+  if (!ready) return <p className="text-slate-400 text-lg py-6 text-center">Loading…</p>;
+  return (<div className="space-y-4">
+    <div className="grid sm:grid-cols-3 gap-3">
+      {box('DAY', '☀ Day shift')}{box('NIGHT', '🌙 Night shift')}
+      <div className="rounded-xl bg-slate-900 border-2 border-amber-400 p-4 space-y-1"><div className="text-lg font-bold text-slate-300">Σ Both shifts</div>
+        <div><b className="text-3xl text-amber-300">{n0(rollOf(rows))}</b> <span className="text-xl">rollers</span> <span className="text-slate-400">· {n0(kgOf(rows))} kg</span></div>
+        <div className="text-lg">Utilisation <U v={util(rows, 2)}/></div></div></div>
+    <div className="overflow-x-auto rounded-xl border border-slate-800"><table className="w-full min-w-[1000px] text-left text-lg">
+      <thead className="bg-slate-800 text-sm text-slate-300"><tr>{['Header', 'Shift', 'Roller size', 'Operator', 'Batch no', 'Heat no', 'Wire', 'Rollers', 'Kg', 'Utilisation'].map(h => <th key={h} className={td}>{h}</th>)}</tr></thead>
+      <tbody>{machines.map(m => { const d = of('DAY', m.id); const n = of('NIGHT', m.id); const span = Math.max(d.length, 1) + Math.max(n.length, 1) + 1; const cap = capOf.get(m.id) ?? 0;
+        const lines: [Shift, ShiftEntry | null][] = [...(d.length ? d.map(e => ['DAY', e] as [Shift, ShiftEntry]) : [['DAY', null] as [Shift, null]]), ...(n.length ? n.map(e => ['NIGHT', e] as [Shift, ShiftEntry]) : [['NIGHT', null] as [Shift, null]])];
+        return [...lines.map(([sh, e], i) => lineRow(m, sh, e, i === 0, span)),
+          <tr key={m.id + 'tot'} className="border-t border-slate-700 bg-slate-950/40 font-bold"><td colSpan={6} className={td + ' text-slate-300'}>{mname(m.id)} · both shifts</td>
+            <td className={td + ' text-amber-300'}>{n0(rollOf([...d, ...n]))}</td><td className={td}>{n0(kgOf([...d, ...n]))}</td><td className={td}><U v={cap ? rollOf([...d, ...n]) / cap * 100 : null}/></td></tr>]; })}
+        {totalRow('☀ Day shift total', of('DAY'), util(of('DAY'), 1), false)}
+        {totalRow('🌙 Night shift total', of('NIGHT'), util(of('NIGHT'), 1), false)}
+        {totalRow('Σ Both shifts total', rows, util(rows, 2), true)}</tbody></table></div>
+    <p className="text-sm text-slate-400">Utilisation = rollers made ÷ the header’s capacity (one shift is half its daily capacity). A header that did not run counts as 0% in the totals. “—” means no capacity is set for that header.</p>
+  </div>);
+}
+
 function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean }) {
   const d0 = defaultShift();
-  const [date, setDate] = useState(d0.date); const [shift, setShift] = useState<Shift>(d0.shift);
+  const [date, setDate] = useState(d0.date); const [shift, setShift] = useState<Shift>(d0.shift); const [both, setBoth] = useState(false);
   const [machines, setMachines] = useState<HeaderMachine[]>([]); const [rolls, setRolls] = useState<RollerMaster[]>([]); const [ops, setOps] = useState<HeaderOperator[]>([]);
   const [entries, setEntries] = useState<ShiftEntry[]>([]); const [tools, setTools] = useState<Record<string, ShiftTool[]>>({}); const [toolUse, setToolUse] = useState<Record<string, UseRow[]>>({});
   const [sheet, setSheet] = useState<SheetRow | null>(null); const [settings, setSettings] = useState<ShiftSettings>(FALLBACK);
@@ -427,10 +492,15 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
   
   return (<div ref={pe.root} onChange={pe.onFieldChange} className="space-y-5">
     <h2 className="text-2xl font-bold">Shift Sheet · {factory}</h2>
-    <div className="grid sm:grid-cols-3 gap-3 items-end">
-      <label className="block"><span className={lbl}>Date the shift started</span><input type="date" className={inp} value={date} onChange={e => e.target.value && setDate(e.target.value)}/></label>
-      <button onClick={() => setShift('DAY')} className={`min-h-14 rounded-xl border-2 text-lg font-bold ${shift === 'DAY' ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>☀ Day · 7:30 am – 7:30 pm</button>
-      <button onClick={() => setShift('NIGHT')} className={`min-h-14 rounded-xl border-2 text-lg font-bold ${shift === 'NIGHT' ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>🌙 Night · 7:30 pm – 7:30 am</button></div>
+    <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+      <div><span className={lbl}>Date the shift started</span><div className="flex gap-2">
+        <button title="Previous day" aria-label="Previous day" onClick={() => setDate(stepDay(date, true))} className="h-14 w-14 shrink-0 rounded-xl border-2 border-slate-700 bg-slate-900 text-2xl font-bold">◀</button>
+        <input type="date" className={inp + ' min-w-0'} value={date} onChange={e => e.target.value && setDate(e.target.value)}/>
+        <button title="Next day" aria-label="Next day" disabled={date >= istDay()} onClick={() => setDate(stepDay(date, false))} className="h-14 w-14 shrink-0 rounded-xl border-2 border-slate-700 bg-slate-900 text-2xl font-bold disabled:opacity-40">▶</button></div></div>
+      <button onClick={() => { setShift('DAY'); setBoth(false); }} className={`min-h-14 rounded-xl border-2 text-lg font-bold ${!both && shift === 'DAY' ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>☀ Day · 7:30 am – 7:30 pm</button>
+      <button onClick={() => { setShift('NIGHT'); setBoth(false); }} className={`min-h-14 rounded-xl border-2 text-lg font-bold ${!both && shift === 'NIGHT' ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>🌙 Night · 7:30 pm – 7:30 am</button>
+      <button onClick={() => setBoth(true)} className={`min-h-14 rounded-xl border-2 text-lg font-bold ${both ? 'border-amber-400 bg-amber-400/20' : 'border-slate-700 bg-slate-900'}`}>Σ Total · both shifts</button></div>
+    {both && !shiftOff(date) ? <DayTotal factory={factory} date={date} machines={machines} rolls={rolls} ops={ops} pick={s => { setShift(s); setBoth(false); }}/> : <>
     {!shiftOff(date) && <p className={`text-sm font-semibold ${notStarted || (!open && !isOwner) ? 'text-red-400' : 'text-slate-400'}`}>
       {notStarted ? 'This shift has not started yet.' : open ? `Entries open until ${fmt(w.deadline)}.` : isOwner ? `Entry window closed ${fmt(w.deadline)}. You can still edit as owner.` : `🔒 Locked. Entry closed ${fmt(w.deadline)}. Ask the owner to correct it.`}</p>}
     <Toast msg={msg} tone={msg.includes('Stock was short') ? 'warn' : undefined}/>
@@ -452,7 +522,7 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
                    {canEdit && !showForm && nr !== m.id && <div className="ml-auto flex gap-2 flex-wrap"><button className={btn2} disabled={busy} onClick={() => openForm(m)}>＋ Add entry</button>{!list.length && <button className={btn2} disabled={busy} onClick={() => { setNr(m.id); setNrText(''); setForm(null); }}>Not running</button>}</div>}</div>
         {list.map(e => <div key={e.id} className="rounded-xl bg-slate-800 px-3 py-2 space-y-1">
                    {e.status === 'NOT_RUNNING' ? <div><div className="font-bold text-slate-300">Not running this shift</div>{e.note && <div className="text-amber-300 text-sm font-semibold">Reason: {e.note}</div>}</div>
-                        : <><div className="flex items-center gap-2 flex-wrap"><span className="text-lg font-extrabold">{rollerLabel(factory, sizeOf.get(e.roller_id ?? '') ?? '—')}</span>{partyOf.get(e.roller_id ?? '') && <span className="text-slate-400 text-sm">{partyOf.get(e.roller_id ?? '')}</span>}<span className="text-slate-300">{e.operator_id ? opName.get(e.operator_id) ?? 'Operator' : 'No operator'}</span><span className="ml-auto text-xl font-extrabold text-amber-300">{e.rollers_forged.toLocaleString('en-IN')} rollers{e.weight_kg != null ? ` · ${Number(e.weight_kg).toLocaleString('en-IN')} kg` : ''}</span></div>
+                        : <><div className="flex items-center gap-2 flex-wrap"><span className="text-lg font-extrabold">{rollerLabel(factory, sizeOf.get(e.roller_id ?? '') ?? '—')}</span>{partyOf.get(e.roller_id ?? '') && <span className="text-slate-400 text-sm">{partyOf.get(e.roller_id ?? '')}</span>}<span className="ml-auto text-xl font-extrabold text-amber-300">{e.rollers_forged.toLocaleString('en-IN')} rollers{e.weight_kg != null ? ` · ${Number(e.weight_kg).toLocaleString('en-IN')} kg` : ''}<span className="text-slate-300"> · {e.operator_id ? opName.get(e.operator_id) ?? 'Operator' : 'No operator'}</span></span></div>
                             {(e.batch_no || e.heat_no) && <div className="text-slate-300 text-sm">Batch {e.batch_no ?? '—'} · Heat {e.heat_no ?? '—'}{e.wire_size ? ` · Wire ${e.wire_size}` : ''}{e.rollers_per_kg != null ? ` · ${e.rollers_per_kg} rollers per kg` : ''}</div>}
               {(tools[e.id]?.length ?? 0) > 0 && <div className="text-slate-300">Tools used: {tools[e.id].map(x => `${tn(x.tool_type)}${x.dim_key ? ` (${x.dim_key})` : ''} × ${x.qty}`).join(' · ')}</div>}
                             {(toolUse[e.id]?.length ?? 0) > 0 && <div className="space-y-0.5">{toolUse[e.id].map((u, i, all) => { const from = n2(all.filter((x, j) => j < i && x.tool_type === u.tool_type).reduce((a, x) => a + Number(x.kg), 0)); const k = Number(u.kg);
@@ -473,7 +543,7 @@ function EnterSheet({ factory, isOwner }: { factory: string; isOwner: boolean })
           <div className="flex gap-2 flex-wrap"><button className={btn} disabled={busy} onClick={() => notRunning(m, nrText)}>Save</button><button className={btn2} onClick={() => setNr(null)}>Cancel</button></div></div>}
         {showForm && form && <EntryForm key={form.init.id ?? 'new'} factory={factory} date={date} shift={shift} machine={m} rolls={rolls} ops={ops} init={form.init} onSaved={after} onCancel={() => setForm(null)} setMsg={setMsg} goShift={(d, sh) => { setDate(d); setShift(sh); }} reloadOps={loadOps} reloadRolls={loadRolls}/>}
       </div>); })}
-      {!machines.length && <p className="text-slate-500 text-center py-6">No header machines found for {factory}.</p>}</div></>}
+      {!machines.length && <p className="text-slate-500 text-center py-6">No header machines found for {factory}.</p>}</div></>}</>}
   </div>);
 }
 
